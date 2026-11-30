@@ -1,3 +1,13 @@
+montar (1.15.1) unstable; urgency=medium
+
+  * Export : montar se figeait au clic sur « Exporter » sous Linux Mint. La
+    fenêtre d'export (1035 px de haut au minimum) dépassait un écran 1080p
+    avec tableau de bord et s'ouvrait hors de vue, bloquant montar derrière
+    elle. Son contenu défile désormais, les boutons restent visibles, et
+    toute fenêtre de dialogue est ramenée dans l'écran, centrée sur montar.
+
+ -- Fabien <admin@appsdoc.fr>  Mon, 30 Nov 2026 22:00:00 +0100
+
 montar (1.15.0) unstable; urgency=medium
 
   * Panneau Médias : grille rangée par type (Vidéos, Enregistrements, Images,

@@ -192,6 +192,10 @@ def main(argv: list[str] | None = None) -> int:
     from montar.ui import gc_guard
 
     gc_guard.install(app)
+    from montar.ui.widgets import DialogGuard
+
+    app._dialog_guard = DialogGuard(app)  # fenêtres de dialogue toujours dans l'écran
+    app.installEventFilter(app._dialog_guard)
     # QApplication adopte la convention numérique du système (virgule en français), que
     # MLT utiliserait pour lire ses nombres : le moteur exige le point décimal.
     from montar.engine.mlt_engine import use_c_numeric

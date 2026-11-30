@@ -199,6 +199,52 @@ def rounded_pixmap(source: QPixmap, size: QSize, radius: float,
     return out
 
 
+def fit_to_screen(window: QWidget, wanted_height: int | None = None) -> None:
+    """Fenêtre ramenée dans l'écran où se trouve sa fenêtre parente (ou le pointeur),
+    centrée dessus. Une fenêtre modale plus haute que l'écran pouvait s'ouvrir hors de vue
+    et laisser montar bloqué derrière elle."""
+    from PyQt6.QtGui import QCursor, QGuiApplication
+
+    parent = window.parentWidget()
+    anchor = parent.window() if parent is not None else None
+    screen = (anchor.screen() if anchor is not None else None) \
+        or QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
+    if screen is None:
+        return
+    area = screen.availableGeometry()
+    margin = 24
+    width = min(max(window.width(), window.minimumWidth()), area.width() - 2 * margin)
+    height = min(wanted_height or window.height(), area.height() - 2 * margin)
+    window.setMinimumSize(min(window.minimumWidth(), width), min(window.minimumHeight(), height))
+    window.resize(width, height)
+    frame = window.frameGeometry()
+    center = anchor.frameGeometry().center() if anchor is not None else area.center()
+    x = max(area.left() + margin // 2,
+            min(center.x() - frame.width() // 2, area.right() - frame.width() - margin // 2))
+    y = max(area.top() + margin // 2,
+            min(center.y() - frame.height() // 2, area.bottom() - frame.height() - margin // 2))
+    window.move(x, y)
+
+
+class DialogGuard(QObject):
+    """Filtre posé sur l'application : chaque fenêtre de dialogue qui s'ouvre et dépasse de
+    l'écran (ou s'ouvre hors de vue) y est ramenée. Une fenêtre modale invisible bloquait
+    montar, qu'il fallait tuer (xkill)."""
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802 - API Qt
+        if event.type() == QEvent.Type.Show:
+            from PyQt6.QtWidgets import QDialog
+
+            if isinstance(obj, QDialog) and obj.isWindow():
+                screen = obj.screen()
+                if screen is not None:
+                    area = screen.availableGeometry()
+                    frame = obj.frameGeometry()
+                    if not area.contains(frame):
+                        fit_to_screen(obj, min(obj.height(), area.height()))
+        return False
+
+
 def hline() -> QFrame:
     line = QFrame()
     line.setObjectName("Separator")

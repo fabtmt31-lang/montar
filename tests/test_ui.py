@@ -3010,3 +3010,36 @@ def test_inspector_drawer_opens_on_demand_and_pins(window, media_dir):
     assert not editor.drawer.isVisible() and window.settings.inspector_pinned
     editor.unpin_button.click()
     assert not editor.inspector_pinned and not window.settings.inspector_pinned
+
+
+@needs_ffmpeg
+def test_export_dialog_fits_the_screen(window, media_dir):
+    """Sur un écran 1080p avec un tableau de bord (Linux Mint), la fenêtre d'export
+    (1035 px au minimum) s'ouvrait hors de vue : montar paraissait figé."""
+    from PyQt6.QtGui import QGuiApplication
+
+    from montar.ui.dialogs.export import ExportDialog
+    from montar.ui.widgets import DialogGuard
+
+    editor = imported_editor(window, media_dir, ["red.mp4"])
+    editor.add_to_timeline(editor.project.media[0])
+    area = QGuiApplication.primaryScreen().availableGeometry()
+    dialog = ExportDialog(editor.project, 50, None, editor.project.path.parent, parent=editor)
+    dialog.show()
+    pump(50)
+    assert area.contains(dialog.frameGeometry())
+    assert dialog.export_button.isVisible()  # boutons hors de la zone qui défile
+    dialog.reject()
+    # garde générale : une autre fenêtre trop haute est ramenée dans l'écran
+    guard = DialogGuard()
+    QApplication.instance().installEventFilter(guard)
+    try:
+        tall = QDialog(editor)
+        tall.resize(400, area.height() + 400)
+        tall.move(area.left(), area.bottom() + 50)  # hors de vue
+        tall.show()
+        pump(50)
+        assert area.contains(tall.frameGeometry().topLeft())
+        tall.reject()
+    finally:
+        QApplication.instance().removeEventFilter(guard)

@@ -21,6 +21,7 @@ from PyQt6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QSlider,
     QVBoxLayout,
     QWidget,
@@ -48,7 +49,7 @@ from montar.engine.export import (
     human_size,
 )
 from montar.i18n import _
-from montar.ui.widgets import Segmented, Switch, button, label, rounded_pixmap
+from montar.ui.widgets import Segmented, Switch, button, fit_to_screen, label, rounded_pixmap
 
 GIF_RESOLUTIONS = ("480p",)  # un GIF plus grand pèse vite des centaines de Mo
 PREVIEW_SIZE = QSize(380, 214)
@@ -119,7 +120,11 @@ class ExportDialog(QDialog):
         self.setWindowTitle(_("Exporter la vidéo"))
         self.setModal(True)
         self.setMinimumWidth(1000)
-        outer = QHBoxLayout(self)
+        # contenu dans une zone qui défile : sur un écran 1080p avec un tableau de bord (Mint),
+        # la fenêtre (1035 px au minimum) dépassait l'écran et pouvait s'ouvrir hors de vue,
+        # bloquant montar derrière une fenêtre modale invisible
+        body = QWidget()
+        outer = QHBoxLayout(body)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
 
@@ -318,9 +323,29 @@ class ExportDialog(QDialog):
         for b in (cancel, self.export_button):
             b.setMinimumHeight(44)
             buttons.addWidget(b)
-        ml.addLayout(buttons)
         outer.addWidget(main, 1)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setWidget(body)
+        root.addWidget(scroll, 1)
+        footer = QWidget()
+        footer.setObjectName("ExportFooter")
+        fl = QHBoxLayout(footer)
+        fl.setContentsMargins(28, 12, 28, 16)
+        fl.addStretch()
+        fl.addLayout(buttons)  # boutons toujours visibles, hors de la zone qui défile
+        root.addWidget(footer)
+        self._body = body
         self._format_changed()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        fit_to_screen(self, self._body.sizeHint().height() + 80)
 
     # --- finition pro ----------------------------------------------------------------
 

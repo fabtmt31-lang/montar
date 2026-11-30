@@ -27,7 +27,7 @@ projet.
 - la finition peut être **vue et écoutée dans l'aperçu** de l'éditeur ; les préréglages
   personnels sont enregistrés dans `~/.config/montar/finition.json`.
 
-**Version 1.15** (1.15.0) : panneau Médias rangé par type (Vidéos, Enregistrements,
+**Version 1.15** (1.15.1) : panneau Médias rangé par type (Vidéos, Enregistrements,
 Images, Sons, Musique) avec sélection partielle à cocher, « Tout sélectionner »,
 « Inverser », « Sélectionner les non utilisés » ; réglages du clip dans un volet qui
 s'ouvre à la demande (Tab, double-clic sur un clip, bouton « Réglages ») ou épinglé en
