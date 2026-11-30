@@ -373,3 +373,15 @@ def test_level_meter_keeps_last_seconds(tmp_path):
     assert meter.save_wav(tmp_path / "t.wav")
     with wave.open(str(tmp_path / "t.wav")) as w:
         assert w.getframerate() == recorder.LevelMeter.RATE and w.getnframes() == 16000
+
+
+def test_input_queue_follows_ffmpeg_version(monkeypatch):
+    """ffmpeg 9 refuse `-thread_queue_size` sur une entrée : sous Windows (MSYS2, ffmpeg
+    9.1), ni l'écran ni la webcam ne s'ouvraient (« Invalid argument »)."""
+    monkeypatch.setattr(recorder, "ffmpeg_major", lambda: 9)
+    cmd = recorder.camera_command(RecordOptions(webcam="/dev/video0", fps=25), "o.mp4", 0.0)
+    assert "-thread_queue_size" not in cmd
+    assert "-thread_queue_size" not in command(RecordOptions(webcam="/dev/video0"), "o.mp4")
+    monkeypatch.setattr(recorder, "ffmpeg_major", lambda: 7)
+    cmd = recorder.camera_command(RecordOptions(webcam="/dev/video0", fps=25), "o.mp4", 0.0)
+    assert cmd[cmd.index("-thread_queue_size") + 1] == "1024"

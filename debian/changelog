@@ -8,6 +8,8 @@ montar (1.16.0) unstable; urgency=medium
     modules 1.6 (VideoEffect.sound) ; Super 8 1.1.0 : son de pellicule.
   * Panneaux : la molette fait toujours défiler le panneau, même sur une liste
     déroulante ou un curseur qu'on vient de régler.
+  * Windows : enregistrement d'écran et de webcam rétabli avec ffmpeg 9, qui
+    refuse l'option -thread_queue_size sur une entrée.
 
  -- Fabien <admin@appsdoc.fr>  Mon, 30 Nov 2026 23:30:00 +0100
 

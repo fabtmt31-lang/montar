@@ -539,6 +539,33 @@ def parse_xwininfo(listing: str) -> tuple[str, tuple[int, int, int, int] | None]
 # synchrones même si une source démarre plus tard que les autres (webcam lente à s'ouvrir)
 WALLCLOCK = ["-use_wallclock_as_timestamps", "1"]
 
+_ffmpeg_major: int | None = None
+
+
+def ffmpeg_major() -> int:
+    """Version majeure de ffmpeg (0 si inconnue), lue une fois."""
+    global _ffmpeg_major
+    if _ffmpeg_major is None:
+        _ffmpeg_major = 0
+        try:
+            out = subprocess.run([shutil.which("ffmpeg") or "ffmpeg", "-version"],
+                                 capture_output=True, text=True, timeout=10,
+                                 stdin=subprocess.DEVNULL).stdout
+            found = re.match(r"ffmpeg version n?(\d+)\.", out)
+            if found:
+                _ffmpeg_major = int(found.group(1))
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return _ffmpeg_major
+
+
+def queue(packets: int) -> list[str]:
+    """Grand tampon d'une source lue en direct. ffmpeg 9 n'accepte plus
+    `-thread_queue_size` sur une entrée (« Invalid argument » : ni l'écran ni la webcam ne
+    s'ouvraient) ; il dimensionne lui-même ses files."""
+    major = ffmpeg_major()
+    return ["-thread_queue_size", str(packets)] if 0 < major < 9 else []
+
 
 def command(options: RecordOptions, target: str, t0: float | None = None) -> list[str]:
     """Commande ffmpeg de l'écran et du son ; `t0` : début de l'enregistrement (secondes,
@@ -549,7 +576,7 @@ def command(options: RecordOptions, target: str, t0: float | None = None) -> lis
         return _command_windows(options, target, t0)
     ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
     display = options.display or os.environ.get("DISPLAY", ":0")
-    cmd = [ffmpeg, "-v", "error", "-y", "-copyts", *WALLCLOCK, "-thread_queue_size", "1024",
+    cmd = [ffmpeg, "-v", "error", "-y", "-copyts", *WALLCLOCK, *queue(1024),
            "-f", "x11grab", "-framerate", str(options.fps),
            "-draw_mouse", "1" if options.show_cursor else "0"]
     if options.source == "window" and options.window_id:
@@ -565,7 +592,7 @@ def command(options: RecordOptions, target: str, t0: float | None = None) -> lis
     for wanted, device in ((options.microphone, options.microphone_device or "default"),
                            (options.system_audio, "@DEFAULT_MONITOR@")):
         if wanted:
-            cmd += [*WALLCLOCK, "-thread_queue_size", "4096", "-f", "pulse", "-i", device]
+            cmd += [*WALLCLOCK, *queue(4096), "-f", "pulse", "-i", device]
             audio.append(inputs)
             inputs += 1
     return _encode(cmd, options, audio, target, "", t0)
@@ -591,7 +618,7 @@ def _command_windows(options: RecordOptions, target: str, t0: float) -> list[str
         else:
             ddagrab = False
     if options.source == "window" and area is None:  # fenêtre introuvable : par son titre
-        cmd += [*WALLCLOCK, "-thread_queue_size", "1024", "-f", "gdigrab", "-framerate",
+        cmd += [*WALLCLOCK, *queue(1024), "-f", "gdigrab", "-framerate",
                 str(options.fps), "-draw_mouse", mouse, "-i", f"title={options.window_title}"]
         size = None
     elif ddagrab:
@@ -611,7 +638,7 @@ def _command_windows(options: RecordOptions, target: str, t0: float) -> list[str
                 rx, ry, w, h = part
                 x, y = x + rx, y + ry
         size = (w - w % 2, h - h % 2)
-        cmd += [*WALLCLOCK, "-thread_queue_size", "1024", "-f", "gdigrab", "-framerate",
+        cmd += [*WALLCLOCK, *queue(1024), "-f", "gdigrab", "-framerate",
                 str(options.fps), "-draw_mouse", mouse, "-offset_x", str(x), "-offset_y",
                 str(y), "-video_size", f"{size[0]}x{size[1]}", "-i", "desktop"]
     inputs, audio = 1, []
@@ -622,7 +649,7 @@ def _command_windows(options: RecordOptions, target: str, t0: float) -> list[str
         microphone = ""
     for device in (microphone, loopback):
         if device:
-            cmd += [*WALLCLOCK, "-thread_queue_size", "4096", "-f", "dshow", "-rtbufsize",
+            cmd += [*WALLCLOCK, *queue(4096), "-f", "dshow", "-rtbufsize",
                     "64M", "-audio_buffer_size", "50", "-i", f"audio={device}"]
             audio.append(inputs)
             inputs += 1
@@ -695,7 +722,7 @@ def camera_command(options: RecordOptions, target: str, origin: float,
     (webcam prête). `source` : entrée ffmpeg à la place de la webcam (essais)."""
     ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
     # grand tampon : une webcam en MJPEG ne perd plus d'images quand l'ordinateur force
-    cmd = [ffmpeg, "-v", "error", "-y", "-copyts", *WALLCLOCK, "-thread_queue_size", "1024",
+    cmd = [ffmpeg, "-v", "error", "-y", "-copyts", *WALLCLOCK, *queue(1024),
            *(source or webcam_input(options.webcam))]
     graph = [f"[0:v]setpts=PTS-{origin:.6f}/TB,scale=trunc(iw/2)*2:trunc(ih/2)*2,"
              "format=yuv420p,split=2[camfile][camtap]"]

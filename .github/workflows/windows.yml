@@ -64,32 +64,6 @@ jobs:
         run: bash scripts/windows/build_mlt_bindings.sh
       - name: Prototype du moteur
         run: python scripts/windows/prototype.py prototype-windows
-      - name: Diagnostic ffmpeg de la webcam simulée (information)
-        continue-on-error: true
-        timeout-minutes: 3
-        run: |
-          ffmpeg -version | head -1
-          src="testsrc2=s=320x240:r=25,realtime"
-          for opts in "" "-use_wallclock_as_timestamps 1" "-thread_queue_size 1024" \
-                      "-use_wallclock_as_timestamps 1 -thread_queue_size 1024"; do
-            echo "=== options d'entrée : [$opts]"
-            /usr/bin/timeout 20 ffmpeg -v verbose -y $opts -f lavfi -i "$src" -t 1 -f null - 2>&1 | tail -8
-          done
-          echo "=== commande complète de montar"
-          PYTHONPATH=src python - <<'PY'
-          import subprocess, tempfile, os
-          from montar.media import recorder as r
-          o = r.RecordOptions(webcam="x", fps=25)
-          d = tempfile.mkdtemp()
-          for live in (False, True):
-              cmd = r.camera_command(o, os.path.join(d, "t.mp4"), 0.0, live,
-                                     source=["-f", "lavfi", "-i", "testsrc2=s=320x240:r=25,realtime"])
-              cmd = [c if c != "error" else "verbose" for c in cmd]
-              print(" ".join(cmd))
-              p = subprocess.run(cmd[:1] + ["-t", "1"] + cmd[1:], capture_output=True, timeout=30)
-              print("code", p.returncode, len(p.stdout), "octets")
-              print(p.stderr.decode(errors="replace")[-3000:])
-          PY
       - name: Suite de tests
         run: python -m pytest -q -p no:cacheprovider --junitxml=prototype-windows/tests.xml
       - name: Dossier autonome (Python, Qt, MLT, FFmpeg et DLL)
