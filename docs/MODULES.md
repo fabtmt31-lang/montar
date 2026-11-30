@@ -5,7 +5,7 @@ Ce guide explique comment ajouter à montar vos propres **effets vidéo et audio
 **outils**, puis comment les partager. Un module est un petit dossier Python ; il ne demande
 ni compilation ni outil particulier.
 
-- API publique : `montar.api`, version **1.5**.
+- API publique : `montar.api`, version **1.6**.
 - Exemples complets : les modules intégrés, dans `src/montar/modules/` (`effets`,
   `essentiels`, `graphismes`, `timelapse`), et `examples/modules/negatif/`.
 
@@ -185,6 +185,20 @@ La liste des filtres disponibles sur une machine s'obtient avec
 `melt -query filters` (paquet `melt`) ; leur documentation avec
 `melt -query filter=avfilter.gblur`. Un filtre absent est ignoré (un avertissement est
 écrit dans le journal).
+
+### Le son du même clip : `sound(values)` (1.6)
+
+Un effet vidéo peut aussi changer le son du clip auquel il s'applique (VHS : son de
+cassette ; Super 8 : son de pellicule). `sound` reçoit les mêmes valeurs que `filters` et
+renvoie des filtres audio MLT. Une version plus ancienne de montar ignore simplement cette
+méthode : le module y fonctionne, sans l'effet sur le son.
+
+```python
+def sound(self, values):
+    if values["son"] <= 0:
+        return []
+    return [("avfilter.lowpass", {"av.f": 4000})]
+```
 
 ### Zoom animé : `montar.api.ZOOM` (1.3)
 
@@ -484,7 +498,8 @@ même confirmation qu'une installation depuis un fichier.
 | 1.3 | `Graphic` (`api.add_graphic`), pseudo-filtre `ZOOM` |
 | 1.4 | `schedule_job(…, done)` : résultat d'un calcul remis au fil principal ; propriétés `in` / `out` d'un filtre (images relatives au clip) |
 | 1.5 | `Param.text`, `presets` des effets (boutons de préréglages) |
+| 1.6 | `VideoEffect.sound(values)` : filtres audio appliqués au son du même clip |
 
 montar charge les modules dont la version **majeure** est la sienne (`1.x`). Indiquez dans
 `api_version` la plus petite version qui contient ce que vous utilisez : un module `1.2`
-fonctionne avec montar 1.5, mais pas l'inverse.
+fonctionne avec montar 1.6, mais pas l'inverse.

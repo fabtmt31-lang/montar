@@ -211,17 +211,19 @@ class EditorModules:
                 path, source_in, speed = found.path, found.source_in, found.speed
         filters = self._effect_filters(clip, self.manager.effects())
         audio = self._effect_filters(clip, self.manager.audio_effects())
+        audio += self._effect_filters(clip, self.manager.effects(), "sound")  # (API 1.6)
         if path is None and not filters and not audio:
             return None
         return ClipOverride(path, source_in, speed, tuple(filters), tuple(audio))
 
-    def _effect_filters(self, clip: Clip, effects) -> list:
+    def _effect_filters(self, clip: Clip, effects, method: str = "filters") -> list:
         filters = []
         for module_id, effect in effects:
             values = clip.modules.get(effect.id)
-            if isinstance(values, dict):
+            make = getattr(effect, method, None)
+            if isinstance(values, dict) and make is not None:
                 filters += self.manager.guarded(
-                    module_id, lambda e=effect, v=values: list(e.filters({**e.defaults(), **v})),
+                    module_id, lambda m=make, e=effect, v=values: list(m({**e.defaults(), **v})),
                     [])
         return filters
 

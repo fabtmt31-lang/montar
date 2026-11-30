@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
-API_VERSION = (1, 5)
+API_VERSION = (1, 6)
 
 # Pseudo-filtre (1.3) qu'un `VideoEffect` peut renvoyer : zoom animé du cadre du clip autour
 # de son centre. Propriétés : start, end (facteurs, 1 = normal), seconds (0 = tout le clip),
@@ -86,6 +86,11 @@ class VideoEffect:
         return {p.key: p.default for p in self.params}
 
     def filters(self, values: dict[str, Any]) -> Filters:
+        return []
+
+    def sound(self, values: dict[str, Any]) -> Filters:
+        """Filtres audio appliqués au son du même clip (1.6) : un effet vidéo peut aussi
+        changer le son (ex. VHS : son de cassette). Aucun par défaut."""
         return []
 
 

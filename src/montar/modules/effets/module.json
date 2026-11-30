@@ -2,7 +2,7 @@
   "id": "effets",
   "name": "Effets",
   "version": "1.0.0",
-  "api_version": "1.5",
+  "api_version": "1.6",
   "author": "montar",
   "license": "GPL-3.0-or-later",
   "description": "Effets vidéo prêts à l'emploi : VHS, zoom et dézoom lents ou rapides, bande dessinée, flous.",

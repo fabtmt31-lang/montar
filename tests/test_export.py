@@ -223,3 +223,25 @@ def test_export_range(engine, media_dir, tmp_path):
     info = probe(target)
     assert int(info["streams"]["video"]["nb_read_frames"]) == 25
     assert info["duration"] == pytest.approx(1.0, abs=0.1)
+
+
+@needs_ffmpeg
+def test_vhs_tape_sound_changes_the_audio(engine, media_dir, tmp_path):
+    from montar.modules.effets import VHS
+
+    vhs = VHS()
+    values = {**vhs.defaults(), **vhs.presets["vieille"][1]}
+    assert [n for n, _p in vhs.sound(values)] == [
+        "avfilter.highpass", "avfilter.lowpass", "avfilter.asoftclip", "avfilter.vibrato"]
+    assert vhs.sound({**values, "son": 0, "pleurage": 0}) == []
+    assert vhs.sound({"intensite": 0.6, "defauts": True}) == []  # ancien réglage : son intact
+
+    def export(name, filters):
+        clip = ClipSpec(str(media_dir / "son.wav"), "audio", 0, 50, audio_filters=filters)
+        spec = TimelineSpec(Canvas(64, 36, 25), (TrackSpec("audio", False, False, (clip,)),))
+        target = tmp_path / name
+        job = _run(engine, spec, ExportSettings(str(target), "wav", "", 0, 0, 25))
+        assert job.error == ""
+        return target.read_bytes()
+
+    assert export("net.wav", ()) != export("vhs.wav", tuple(vhs.sound(values)))

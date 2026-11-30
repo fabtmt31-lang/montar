@@ -61,11 +61,38 @@ class VHS(VideoEffect):
                             ("rec", "● REC"), ("rec_date", "● REC, date et compteur"),
                             ("aucun", "Aucun")]),
               Param.text("date", "Date affichée", placeholder="Date du jour (ex. 24 DEC 1994)"),
-              Param.bool("lignes", "Lignes de balayage", False)]
-    presets = {"leger": ("Léger", {"couleur": 0.3, "grain": 0.12, "defauts": 0.0}),
-               "cassette": ("Cassette", {"couleur": 0.55, "grain": 0.35, "defauts": 0.3}),
+              Param.bool("lignes", "Lignes de balayage", False),
+              # son à zéro par défaut : le son des projets existants ne change pas ; les
+              # préréglages le règlent avec l'image
+              Param.float("son", "Son de cassette", 0.0, 1.0, default=0.0),
+              Param.float("pleurage", "Pleurage (son qui ondule)", 0.0, 1.0, default=0.0)]
+    presets = {"leger": ("Léger", {"couleur": 0.3, "grain": 0.12, "defauts": 0.0,
+                                   "son": 0.2, "pleurage": 0.05}),
+               "cassette": ("Cassette", {"couleur": 0.55, "grain": 0.35, "defauts": 0.3,
+                                         "son": 0.45, "pleurage": 0.2}),
                "vieille": ("Vieille cassette", {"couleur": 0.9, "grain": 0.65,
-                                                "defauts": 0.8})}
+                                                "defauts": 0.8, "son": 0.85,
+                                                "pleurage": 0.6})}
+
+    def sound(self, values):
+        """Son de cassette : bande passante réduite, léger écrêtage, pleurage. Les clips
+        réglés avant la 1.15 (case « défauts ») gardent leur son d'origine."""
+        if isinstance(values.get("defauts"), bool):
+            return []
+        tone = _amount(values, "son") if "son" in values else 0.0
+        wow = _amount(values, "pleurage") if "pleurage" in values else 0.0
+        result = []
+        if tone > 0.01:
+            result += [
+                ("avfilter.highpass", {"av.f": round(40 + 220 * tone)}),
+                ("avfilter.lowpass", {"av.f": round(16000 - 11000 * tone)}),
+                ("avfilter.asoftclip", {"av.type": "tanh",
+                                        "av.param": round(1 + 2 * tone, 2)}),
+            ]
+        if wow > 0.01:  # vitesse de bande irrégulière
+            result.append(("avfilter.vibrato", {"av.f": round(0.8 + 3.2 * wow, 2),
+                                                "av.d": round(0.04 + 0.3 * wow, 3)}))
+        return result
 
     def filters(self, values):
         color, grain, faults = _vhs_levels(values)
