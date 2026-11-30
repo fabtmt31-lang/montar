@@ -464,6 +464,40 @@ class Timeline:
         clip.start = self.free_start(track.id, start, clip.duration, ignore=clip.id)
         return clip
 
+    def move_clip_insert(self, clip_id: str, track_id: str, frame: int) -> Clip:
+        """Déplace un clip en l'insérant à `frame` (bord d'un autre clip) : les clips qui
+        suivent sur la piste d'arrivée, et ceux qui leur sont liés, se décalent pour lui
+        faire la place. Ses propres clips liés (webcam) le suivent."""
+        clip = self.clip(clip_id)
+        track = self.track(track_id)
+        if not self.accepts_clip(track, clip):
+            raise TimelineError("ce clip ne peut pas aller sur cette piste")
+        frame = max(0, frame)
+        moving = [clip] + [m for m in self.group_of(clip) if m.id != clip.id]
+        ids = {c.id for c in moving}
+        delta = frame - clip.start
+        for c in moving:
+            self._drop_transitions(c.id)
+        # transition à cheval sur le point d'insertion : elle n'a plus lieu d'être
+        for t in list(self.project.transitions):
+            if t.track_id == track_id:
+                left, right = self.clip(t.left_id), self.clip(t.right_id)
+                if left.start < frame <= right.start:
+                    self.project.transitions.remove(t)
+        movers = [c for c in self.clips_on(track_id) if c.start >= frame and c.id not in ids]
+        seen = {c.id for c in movers} | ids
+        for c in list(movers):
+            for mate in self.group_of(c):
+                if mate.id not in seen:
+                    movers.append(mate)
+                    seen.add(mate.id)
+        for c in movers:
+            c.start += clip.duration
+        clip.track_id = track.id
+        for c in moving:
+            c.start = max(0, c.start + delta)
+        return clip
+
     def move_clips(self, clip_ids: list[str], delta: int) -> list[Clip]:
         """Décale ensemble plusieurs clips (sélection multiple), chacun sur sa piste ; refusé
         si l'un d'eux arrive avant le début ou sur un autre clip."""

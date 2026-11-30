@@ -609,3 +609,13 @@ def test_close_one_gap_and_all_gaps():
     tl.delete(a.id)
     assert tl.close_all_gaps(v) == 50 + 100
     assert (b.start, c.start) == (0, 50)
+
+
+def test_move_clip_insert_makes_room():
+    p = Project("Déplacer", fps=25)
+    tl = Timeline(p)
+    media, v, a, b, c = _three(tl)  # 0–50, 80–130, 200–250
+    tl.move_clip_insert(c.id, v, b.start)  # c avant b
+    assert (c.start, b.start) == (80, 130) and a.start == 0
+    tl.move_clip_insert(a.id, v, b.end)  # a entre b et la suite
+    assert a.start == 180 and b.start == 130

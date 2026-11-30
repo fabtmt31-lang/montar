@@ -282,15 +282,16 @@ class Switch(QAbstractButton):
 
 class WheelGuard(QObject):
     """Dans un panneau qui défile (inspecteur, panneaux latéraux, préférences), la molette
-    ou le défilement à deux doigts fait défiler le panneau, même si le pointeur passe sur un
-    curseur ou une liste déroulante : ceux-ci ne réagissent à la molette qu'après un clic.
-    Ailleurs (zoom de la timeline, volume de l'aperçu), la molette garde son effet."""
+    ou le défilement à deux doigts fait toujours défiler le panneau, même si le pointeur
+    passe sur un curseur, une liste déroulante ou un champ numérique, y compris celui qu'on
+    vient de régler (il changeait de valeur au lieu de laisser défiler le panneau). Ailleurs
+    (zoom de la timeline, volume de l'aperçu), la molette garde son effet."""
 
     GUARDED = (QAbstractSlider, QComboBox, QAbstractSpinBox)
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
         if event.type() != QEvent.Type.Wheel or not isinstance(obj, self.GUARDED) \
-                or isinstance(obj, QScrollBar) or obj.hasFocus():
+                or isinstance(obj, QScrollBar):
             return False  # la barre de défilement reçoit la molette du panneau : on la laisse
         area = obj.parentWidget()
         while area is not None and not isinstance(area, QAbstractScrollArea):

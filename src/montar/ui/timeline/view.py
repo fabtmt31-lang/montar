@@ -75,6 +75,7 @@ class _Drag:
     base: tuple[str, ...] = ()  # sélection de départ (rectangle avec Ctrl : on y ajoute)
     current: QPoint | None = None  # coin courant du rectangle de sélection
     copy: bool = False  # Alt enfoncé : on dépose une copie, l'original reste en place
+    insert: bool = False  # lâché sur un autre clip : inséré, les suivants se décalent
 
 
 LINK_GOLD = "#D4A23A"  # trait des clips liés, lisible sur les deux thèmes
@@ -326,6 +327,11 @@ class TimelineView(QAbstractScrollArea):
                 rect = self.clip_rect(clip, d.start, d.duration, d.track_id)
                 if rect is not None:
                     self._paint_clip(painter, clip, rect, True, ghost=True)
+                    if d.insert:  # point d'insertion : les clips suivants vont se décaler
+                        painter.setPen(Qt.PenStyle.NoPen)
+                        painter.setBrush(QColor(p.forest))
+                        painter.drawRoundedRect(QRectF(rect.left() - 2, rect.top() - 6, 4,
+                                                       rect.height() + 12), 2, 2)
                 for other in filter(None, map(self._find_clip, d.group)):
                     rect = self.clip_rect(other, other.start + d.start - clip.start)
                     if rect is not None:
@@ -1133,7 +1139,8 @@ class TimelineView(QAbstractScrollArea):
                 self.rangeChanged.emit()
             self.viewport().update()
             return
-        if d.mode == "move" and d.group:
+        linked_only = d.group and set(d.group) <= {m.id for m in timeline.group_of(clip)}
+        if d.mode == "move" and d.group and not linked_only:
             # plusieurs clips : décalage dans le temps, chacun garde sa piste
             first = min([clip.start] + [c.start for c in map(self._find_clip, d.group) if c])
             start = self._snap(frame - d.offset, clip.id, (clip.duration,))
@@ -1141,10 +1148,27 @@ class TimelineView(QAbstractScrollArea):
             d.track_id, d.insert_at, d.duration = clip.track_id, None, clip.duration
         elif d.mode == "move":
             start = max(0, self._snap(frame - d.offset, clip.id, (clip.duration,)))
-            d.track_id, d.insert_at = self._move_target(pos.y(), clip, start)
-            d.start = start if d.insert_at is not None else \
-                timeline.free_start(d.track_id, start, clip.duration, ignore=clip.id)
+            if linked_only:  # écran et webcam liés : ils restent chacun sur leur piste
+                d.track_id, d.insert_at = clip.track_id, None
+            else:
+                d.track_id, d.insert_at = self._move_target(pos.y(), clip, start)
+            d.insert = False
             d.duration = clip.duration
+            mates = {clip.id, *d.group}
+            under = None
+            if d.insert_at is None and not timeline.track(d.track_id).locked:
+                under = next((c for c in timeline.clips_on(d.track_id)
+                              if c.id not in mates and c.start <= frame < c.end), None)
+            if under is not None:  # lâché sur un clip : inséré avant ou après lui
+                d.insert = True
+                d.start = under.start if frame < (under.start + under.end) / 2 else under.end
+            elif linked_only:
+                first = min([clip.start] + [c.start for c in map(self._find_clip, d.group)
+                                            if c])
+                d.start = max(clip.start - first, start)
+            else:
+                d.start = start if d.insert_at is not None else \
+                    timeline.free_start(d.track_id, start, clip.duration, ignore=clip.id)
         else:
             # le bord suit le déplacement du pointeur depuis le clic
             grabbed = clip.start if d.mode == "start" else clip.end
@@ -1187,6 +1211,10 @@ class TimelineView(QAbstractScrollArea):
         clip_id = d.clip_id
         if d.mode == "move" and (d.copy or event.modifiers() & Qt.KeyboardModifier.AltModifier):
             self._drop_copy(d)
+        elif d.mode == "move" and d.insert:
+            track_id, frame = d.track_id, d.start
+            self.controller.edit(_("Insérer le clip"),
+                                 lambda t: t.move_clip_insert(clip_id, track_id, frame))
         elif d.mode == "move" and d.group:
             clip = self._find_clip(clip_id)
             delta = d.start - clip.start if clip is not None else 0

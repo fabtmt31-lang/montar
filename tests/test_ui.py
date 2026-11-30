@@ -2116,9 +2116,10 @@ def test_wheel_scrolls_inspector_instead_of_sliders(window, media_dir):
     assert slider.value() == before  # le réglage n'a pas bougé…
     assert scroll.value() > 0  # … le panneau a défilé
     assert editor.project.clips[0].transform.scale == 1.0
-    slider.setFocus()  # après un clic, la molette règle le curseur
+    slider.setFocus()  # même après un clic, la molette fait défiler le panneau
+    top = scroll.value()
     wheel(slider)
-    assert slider.value() != before
+    assert slider.value() == before and scroll.value() > top
     zoom = editor.timeline.zoom_slider  # hors panneau défilant : molette inchangée
     z = zoom.value()
     wheel(zoom)
@@ -3043,3 +3044,24 @@ def test_export_dialog_fits_the_screen(window, media_dir):
         tall.reject()
     finally:
         QApplication.instance().removeEventFilter(guard)
+
+
+@needs_ffmpeg
+def test_drag_clip_onto_another_inserts_it(window, media_dir):
+    editor = imported_editor(window, media_dir, ["red.mp4", "blue.mp4"])
+    red, blue = editor.project.media
+    view = editor.timeline.view
+    view.snap = False
+    editor.add_to_timeline(red)
+    editor.add_to_timeline(blue)
+    editor.add_to_timeline(red)
+    first, second, third = sorted(editor.project.clips, key=lambda c: c.start)
+    d = first.duration
+    pump(50)
+    # le 3e clip glissé sur la 1re moitié du 2e : inséré avant lui, le 2e se décale
+    src = view.clip_rect(third)
+    target = view.clip_rect(second)
+    drag(view.viewport(), QPoint(int(src.center().x()), int(src.center().y())),
+         QPoint(int(target.left() + target.width() * 0.25), int(target.center().y())))
+    assert (third.start, second.start) == (d, 2 * d)
+    assert editor.controller.history.undo_label() == "Insérer le clip"
