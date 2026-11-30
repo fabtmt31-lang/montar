@@ -9,9 +9,11 @@ from PyQt6.QtCore import QMimeData, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QDrag, QImage, QLinearGradient, QPainter, QPixmap
 from PyQt6.QtWidgets import (
     QApplication,
+    QComboBox,
     QFrame,
     QGridLayout,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QPushButton,
     QScrollArea,
@@ -19,6 +21,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from montar.core import effect_presets
 from montar.core.project import Clip, Effects
 from montar.core.timeline import VIDEO_TRANSITIONS
 from montar.engine.lumas import PATTERNS as LUMA_PATTERNS
@@ -372,8 +375,33 @@ class EffectsPanel(_Panel):
             remove = button("", "ghost", "x", tooltip=_("Retirer {name}").format(
                 name=_(effect.name)))
             remove.clicked.connect(lambda _=False, e=effect, a=audio: self._remove(e, a))
+            if effect.params:  # réglages à garder sous un nom, pour un autre clip
+                keep = button("", "ghost", "bookmark", tooltip=_(
+                    "Enregistrer ces réglages pour les réutiliser sur un autre clip"))
+                keep.setProperty("save_preset", effect.id)
+                keep.clicked.connect(lambda _=False, e=effect, a=audio: self._save_preset(e, a))
+                hl.addWidget(keep)
             hl.addWidget(remove)
             self._modules_box.addWidget(head)
+            saved = effect_presets.names(effect.id)
+            if saved:  # réglages enregistrés : liste + suppression
+                row = QWidget()
+                rl = QHBoxLayout(row)
+                rl.setContentsMargins(0, 0, 0, 4)
+                rl.setSpacing(4)
+                combo = QComboBox()
+                combo.setProperty("saved_presets", effect.id)
+                combo.addItem(_("Mes réglages…"), None)
+                for name in sorted(saved, key=str.casefold):
+                    combo.addItem(name, name)
+                combo.activated.connect(
+                    lambda i, c=combo, e=effect, a=audio: self._use_saved(e, a, c.itemData(i)))
+                drop = button("", "ghost", "trash-2", tooltip=_("Supprimer le réglage choisi"))
+                drop.clicked.connect(lambda _=False, c=combo, e=effect:
+                                     self._drop_saved(e, c.currentData()))
+                rl.addWidget(combo, 1)
+                rl.addWidget(drop)
+                self._modules_box.addWidget(row)
             if getattr(effect, "presets", None):  # préréglages (API 1.5) : un clic règle tout
                 row = QWidget()
                 rl = QHBoxLayout(row)
@@ -413,6 +441,31 @@ class EffectsPanel(_Panel):
 
         self.controller.edit_clip(_(effect.name), clip.id, change,
                                   merge=(clip.id, effect.id, key) if merge else None)
+
+    def _save_preset(self, effect, audio: bool) -> None:
+        clip = self._audio_clip() if audio else self._visual_clip()
+        if clip is None:
+            return
+        values = {**effect.defaults(), **(clip.modules.get(effect.id) or {})}
+        name, ok = QInputDialog.getText(self, _("Enregistrer les réglages"),
+                                        _("Nom de ces réglages de {effect} :").format(
+                                            effect=_(effect.name)))
+        if ok and name.strip():
+            effect_presets.save(effect.id, name.strip(), values)
+            self._shown = None  # la liste des réglages enregistrés change
+            self.refresh()
+
+    def _use_saved(self, effect, audio: bool, name: str | None) -> None:
+        values = effect_presets.names(effect.id).get(name) if name else None
+        if values is not None:
+            self._apply_preset(effect, values, audio, name)
+
+    def _drop_saved(self, effect, name: str | None) -> None:
+        if not name:
+            return
+        effect_presets.remove(effect.id, name)
+        self._shown = None
+        self.refresh()
 
     def _apply_preset(self, effect, values: dict, audio: bool, text: str) -> None:
         clip = self._audio_clip() if audio else self._visual_clip()

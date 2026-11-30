@@ -1,3 +1,16 @@
+montar (1.16.0) unstable; urgency=medium
+
+  * Timeline : un clip glissé sur un autre s'insère avant ou après lui, les
+    clips suivants (et leurs clips liés) se décalent pour faire la place.
+  * Effets : réglages enregistrés sous un nom (bouton signet), réutilisables
+    sur n'importe quel clip, dans tous les projets (« Mes réglages… »).
+  * VHS : son de cassette et pleurage, réglables (zéro par défaut) ; API des
+    modules 1.6 (VideoEffect.sound) ; Super 8 1.1.0 : son de pellicule.
+  * Panneaux : la molette fait toujours défiler le panneau, même sur une liste
+    déroulante ou un curseur qu'on vient de régler.
+
+ -- Fabien <admin@appsdoc.fr>  Mon, 30 Nov 2026 23:30:00 +0100
+
 montar (1.15.1) unstable; urgency=medium
 
   * Export : montar se figeait au clic sur « Exporter » sous Linux Mint. La

@@ -27,6 +27,11 @@ projet.
 - la finition peut être **vue et écoutée dans l'aperçu** de l'éditeur ; les préréglages
   personnels sont enregistrés dans `~/.config/montar/finition.json`.
 
+**Version 1.16** (1.16.0) : un clip glissé sur un autre s'y insère et les suivants se
+décalent ; réglages d'un effet enregistrés sous un nom et réutilisés sur un autre clip ;
+VHS (et Super 8 1.1.0) : réglages du son du clip (son de cassette ou de pellicule,
+pleurage) ; la molette fait toujours défiler les panneaux.
+
 **Version 1.15** (1.15.1) : panneau Médias rangé par type (Vidéos, Enregistrements,
 Images, Sons, Musique) avec sélection partielle à cocher, « Tout sélectionner »,
 « Inverser », « Sélectionner les non utilisés » ; réglages du clip dans un volet qui

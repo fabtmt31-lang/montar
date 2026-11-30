@@ -3065,3 +3065,37 @@ def test_drag_clip_onto_another_inserts_it(window, media_dir):
          QPoint(int(target.left() + target.width() * 0.25), int(target.center().y())))
     assert (third.start, second.start) == (d, 2 * d)
     assert editor.controller.history.undo_label() == "Insérer le clip"
+
+
+@needs_ffmpeg
+def test_saved_effect_settings_reused_on_another_clip(window, media_dir, monkeypatch):
+    from PyQt6.QtWidgets import QComboBox, QInputDialog
+
+    from montar.core import effect_presets
+
+    editor = imported_editor(window, media_dir, ["red.mp4", "blue.mp4"])
+    for m in editor.project.media:
+        editor.add_to_timeline(m)
+    first, second = sorted(editor.project.clips, key=lambda c: c.start)
+    for clip in (first, second):
+        editor.controller.edit_clip("VHS", clip.id, lambda c: c.modules.update(
+            {"effets.vhs": {}}))
+    editor.controller.edit_clip("réglage", first.id, lambda c: c.modules["effets.vhs"].update(
+        {"couleur": 0.8, "grain": 0.05, "son": 0.7}))
+    panel = editor.effects_panel
+    editor.controller.select(first.id)
+    panel.refresh()
+    monkeypatch.setattr(QInputDialog, "getText",
+                        staticmethod(lambda *a, **k: ("Mon VHS", True)))
+    next(b for b in panel.findChildren(QPushButton)
+         if b.property("save_preset") == "effets.vhs").click()
+    assert effect_presets.names("effets.vhs")["Mon VHS"]["couleur"] == 0.8
+    # sur l'autre clip : choisi dans « Mes réglages… », une étape d'annulation
+    editor.controller.select(second.id)
+    panel.refresh()
+    combo = next(c for c in panel.findChildren(QComboBox)
+                 if c.property("saved_presets") == "effets.vhs" and c.isVisibleTo(panel))
+    combo.activated.emit(combo.findData("Mon VHS"))
+    values = editor.project.clips[1].modules["effets.vhs"]
+    assert (values["couleur"], values["grain"], values["son"]) == (0.8, 0.05, 0.7)
+    assert editor.controller.history.undo_label() == "VHS : Mon VHS"
