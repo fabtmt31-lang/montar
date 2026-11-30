@@ -844,6 +844,7 @@ class Recorder:
         self._masker = None
         self._tap_frames = 0
         self.masks_ready = False  # détourage fait pendant l'enregistrement
+        self.mask_problem = ""  # sinon, pourquoi (journal, diagnostic)
         self.origin = self.t0 = 0.0  # lancement de ffmpeg, début prévu (horloge)
         self.begun = 0.0  # début réel (webcam prête), horloge de l'ordinateur
         self.started = 0.0  # même instant, horloge monotone (durée affichée)
@@ -978,6 +979,8 @@ class Recorder:
         if self._masker is not None:
             self.masks_ready = self._masker.close()
             if not self.masks_ready:  # masques incomplets : recalculés après coup
+                self.mask_problem = self._masker.problem()
+                log.warning("détourage en direct incomplet : %s", self.mask_problem)
                 Path(mask_part(str(self.target))).unlink(missing_ok=True)
         lines = self._read_log(self._log, self._log_path("ecran"))
         if self._camera is not None:

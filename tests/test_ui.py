@@ -2532,7 +2532,7 @@ def test_recorder_dialog_and_processed_webcam(window, media_dir, monkeypatch, tm
     pump(1500)
     assert editor._recorder is recorder, recorder.error  # ffmpeg ne s'est pas arrêté seul
     editor.stop_recording()
-    assert recorder.masks_ready  # détourage fait pendant l'enregistrement
+    assert recorder.masks_ready, recorder.mask_problem  # détourage fait en enregistrant
     assert recorder.webcam["layout"]["position"] == "split_left"
     assert editor._recording_job and editor.busy.isVisible()
     assert wait_until(lambda: results, 120)

@@ -415,5 +415,16 @@ class LiveMasker:
             self._writer.wait(timeout)
         except subprocess.TimeoutExpired:
             self._writer.kill()
+        try:
+            self._errors.seek(0)
+            self._stderr = self._errors.read().decode("utf-8", "replace").strip()[-500:]
+        except (OSError, ValueError):
+            self._stderr = ""
         self._errors.close()
         return self._writer.returncode == 0 and self.frames > 0 and not self.error
+
+    def problem(self) -> str:
+        """Pourquoi la vidéo de masques est incomplète (après `close`)."""
+        return (f"{self.frames} images reçues, {self.computed} masques calculés, "
+                f"code de ffmpeg {self._writer.returncode}, erreur : {self.error or '-'} ; "
+                f"ffmpeg : {getattr(self, '_stderr', '') or '-'}")
