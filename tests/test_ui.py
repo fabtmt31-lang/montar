@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Tests de l'interface (plateforme Qt « offscreen »)."""
 import dataclasses
+import hashlib
 import json
+import sys
 import time
 from pathlib import Path
 
@@ -15,13 +17,18 @@ from PyQt6.QtGui import QMouseEvent, QShortcut  # noqa: E402
 from PyQt6.QtTest import QTest  # noqa: E402
 from PyQt6.QtWidgets import QApplication, QDialog, QLabel, QMessageBox, QPushButton  # noqa: E402
 
-from montar.core import keyframes  # noqa: E402
+from montar import __version__  # noqa: E402
+from montar.core import (
+    keyframes,  # noqa: E402
+    updates,  # noqa: E402
+)
 from montar.core import mastering as cm  # noqa: E402
 from montar.core.project import Project  # noqa: E402
 from montar.core.settings import Settings  # noqa: E402
 from montar.ui.dialogs.new_project import NewProjectDialog, NewProjectParams  # noqa: E402
 
 from .conftest import needs_ffmpeg  # noqa: E402
+from .test_updates import _write, asset, release_json  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -3099,3 +3106,108 @@ def test_saved_effect_settings_reused_on_another_clip(window, media_dir, monkeyp
     values = editor.project.clips[1].modules["effets.vhs"]
     assert (values["couleur"], values["grain"], values["son"]) == (0.8, 0.05, 0.7)
     assert editor.controller.history.undo_label() == "VHS : Mon VHS"
+
+
+# --- mises à jour (Préférences → Mises à jour) ------------------------------------------
+
+def test_updates_card_and_startup_notification(app, monkeypatch, tmp_path):
+    from PyQt6.QtGui import QDesktopServices
+
+    from montar.core.settings import Settings
+    from montar.ui.main_window import MainWindow
+
+    calls = []
+
+    def fake_latest(timeout=15):
+        calls.append(1)
+        return updates.parse_release(release_json(assets=[
+            asset("montar-99.0.0-ubuntu-24.04.deb")]))
+
+    monkeypatch.setattr(updates, "latest", fake_latest)
+    opened = []
+    monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: opened.append(url.toString()))
+    window = MainWindow(Settings(), tmp_path / "settings.json")
+    card = window.preferences.updates
+    try:
+        assert not window.settings.update_check and not calls  # rien sans accord
+        assert card.install_button.isHidden()
+        card.check_button.click()
+        assert wait_until(lambda: card.release is not None)
+        assert "99.0.0" in card.status.text() and "Timeline" in card.notes.text()
+        assert not card.install_button.isHidden()
+        notes = window.notifications.items
+        assert notes and "99.0.0" in notes[0].title and notes[0].action == "updates"
+        assert window.settings.update_notified == "99.0.0" and window.settings.update_last
+        card.check()  # même version : une seule notification
+        assert wait_until(lambda: len(calls) == 2)
+        assert wait_until(lambda: card.check_button.isEnabled())
+        assert len(window.notifications.items) == 1
+        card.kind = "manual"  # sources ou version portable : page de téléchargement
+        card._show_actions()
+        card.install_button.click()
+        assert opened == [card.release.page]
+        window.notifications.handlers["updates"]()  # clic sur la notification
+        assert window.shell.pages.currentWidget() is window.preferences
+        card.show_release(updates.parse_release(release_json(__version__)))
+        assert card.release is None and __version__ in card.status.text()
+    finally:
+        window.close()
+        window.deleteLater()
+
+
+def test_startup_check_only_when_accepted_and_due(app, monkeypatch, tmp_path):
+    import time
+
+    from montar.core.settings import Settings
+    from montar.ui.main_window import MainWindow
+
+    calls = []
+    monkeypatch.setattr(updates, "latest", lambda timeout=15: calls.append(1) or
+                        updates.parse_release(release_json(__version__)))
+    for settings, expected in ((Settings(update_check=True, update_last=time.time()), 0),
+                               (Settings(update_check=True), 1)):
+        window = MainWindow(settings, tmp_path / "settings.json")
+        try:
+            pump(3600)
+            assert len(calls) == expected
+            calls.clear()
+        finally:
+            window.close()
+            window.deleteLater()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Linux seulement")
+def test_deb_update_is_installed_with_pkexec(app, monkeypatch, tmp_path):
+    """Paquet téléchargé puis installé par `pkexec apt-get install` (mot de passe demandé
+    par le système) ; mot de passe refusé : installation annulée."""
+    import shutil
+
+    from montar.core.settings import Settings
+    from montar.ui.home.updates_card import UpdatesCard
+
+    log = tmp_path / "args.txt"
+    fake = _write(tmp_path / "pkexec", f'#!/bin/sh\necho "$@" > {log}\nexit "${{CODE:-0}}"\n')
+    fake.chmod(0o755)
+    real_which = shutil.which
+    monkeypatch.setattr(shutil, "which", lambda name, *a, **k: str(fake) if name == "pkexec"
+                        else "/usr/bin/apt-get" if name == "apt-get" else real_which(name))
+    data = b"paquet"
+    source = tmp_path / "source.deb"
+    source.write_bytes(data)
+    card = UpdatesCard(Settings())
+    card.kind, card.flavor = "deb", "debian-12"
+    card.show_release(updates.Release("99.0.0", updates.RELEASES_PAGE, "", (updates.Asset(
+        "montar-99.0.0-debian-12.deb", source.as_uri(), len(data),
+        hashlib.sha256(data).hexdigest()),)))
+    card._show_actions()
+    assert card.install_button.text() == "Télécharger et installer"
+    assert "mot de passe" in card.status.text()
+    card.install_button.click()
+    assert wait_until(lambda: "rouvrez montar" in card.status.text())
+    args = log.read_text().split()
+    assert args[:3] == ["/usr/bin/apt-get", "install", "-y"]
+    assert args[-1].endswith("montar-99.0.0-debian-12.deb") and card.release is None
+    monkeypatch.setenv("CODE", "126")
+    card.open_installer(source)
+    assert wait_until(lambda: card.status.text() == "Installation annulée.")
+    card.deleteLater()

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from pathlib import Path
 
 from PyQt6.QtCore import QSize, QTimer
@@ -16,6 +17,7 @@ from PyQt6.QtWidgets import (
 )
 
 from montar import __version__
+from montar.core import updates
 from montar.core.brand import BrandKit
 from montar.core.library import library
 from montar.core.notifications import Notifications
@@ -115,6 +117,34 @@ class MainWindow(QMainWindow):
         for page in (self.home, self.projects):
             page.set_notifications(self.notifications)
         self.refresh_recent()
+        # mises à jour : recherche au démarrage (si acceptée), notification une seule fois
+        self.notifications.handlers["updates"] = self.show_updates
+        self.preferences.updates.checker.found.connect(self._update_found)
+        self.preferences.updates.quitRequested.connect(self.close)
+        if settings.update_check and \
+                time.time() - settings.update_last > updates.CHECK_EVERY:
+            QTimer.singleShot(3000, self.preferences.updates.check)
+
+    # --- mises à jour ----------------------------------------------------------
+
+    def show_updates(self) -> None:
+        if self.editor is not None and self.stack.currentWidget() is self.editor:
+            QMessageBox.information(  # pas d'installation en plein montage
+                self, _("Mise à jour disponible"),
+                _("Pour l'installer, fermez le projet puis ouvrez Préférences → Mises à "
+                  "jour."))
+            return
+        self.shell.show_page("preferences")
+        self.preferences.show_updates()
+
+    def _update_found(self, release, error: str) -> None:
+        if error or release is None or not release.newer_than() or \
+                release.version == self.settings.update_notified:
+            return
+        self.settings.update_notified = release.version
+        self._save_quietly()
+        self.notifications.add(_("montar {v} est disponible").format(v=release.version),
+                               _("Préférences → Mises à jour"), "info", action="updates")
 
     # --- accueil -------------------------------------------------------------
 

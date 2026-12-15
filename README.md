@@ -27,6 +27,10 @@ projet.
 - la finition peut être **vue et écoutée dans l'aperçu** de l'éditeur ; les préréglages
   personnels sont enregistrés dans `~/.config/montar/finition.json`.
 
+**Version 1.17** (1.17.0) : recherche des mises à jour (Préférences → Mises à jour), à la
+demande ou au démarrage si on l'accepte ; le paquet .deb ou l'installateur Windows de la
+nouvelle version est téléchargé, vérifié (SHA-256) puis installé.
+
 **Version 1.16** (1.16.0) : un clip glissé sur un autre s'y insère et les suivants se
 décalent ; réglages d'un effet enregistrés sous un nom et réutilisés sur un autre clip ;
 VHS (et Super 8 1.1.0) : réglages du son du clip (son de cassette ou de pellicule,
@@ -308,12 +312,22 @@ préférences, thèmes, paquet `.deb`.
 
 ## Installer le paquet
 
+Les versions publiées sont sur la page
+[Releases](https://github.com/fabtmt31-lang/montar/releases) : paquet .deb pour Debian 12 /
+LMDE 6 ou Ubuntu 24.04 / Mint 22, installateur et version portable pour Windows.
+
 ```sh
-sudo apt install ./montar_1.1.0_all.deb
+sudo apt install ./montar-1.17.0-ubuntu-24.04.deb
 ```
 
-Le paquet est produit par l'intégration continue (onglet *Actions* de GitHub, artefacts
+Ensuite, montar propose lui-même les nouvelles versions (Préférences → Mises à jour). Le
+paquet est aussi produit par l'intégration continue (onglet *Actions*, artefacts
 `montar-deb-*`) ou localement avec `./scripts/build-deb.sh`.
+
+Publier une version : mettre à jour `__version__`, `debian/changelog` et
+`data/montar.metainfo.xml`, puis pousser l'étiquette `v<version>` (`git tag v1.17.0 && git
+push origin v1.17.0`). La CI crée la release avec les nouveautés du changelog et y dépose
+les paquets .deb et l'installateur Windows.
 
 ## Développement
 

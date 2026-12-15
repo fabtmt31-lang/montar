@@ -61,3 +61,28 @@ jobs:
           name: montar-deb-${{ steps.name.outputs.slug }}
           path: dist/*.deb
           retention-days: 14  # quota de stockage GitHub : les anciens paquets s'effacent seuls
+
+  release:
+    # version étiquetée (vX.Y.Z) : les paquets .deb vont dans la « release » GitHub, que
+    # montar consulte pour proposer la mise à jour (Préférences → Mises à jour)
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: test-and-package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: montar-deb-*
+          path: artefacts
+      - name: Paquets dans la release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          mkdir -p publie
+          for slug in debian-12 ubuntu-24.04; do
+            cp artefacts/montar-deb-$slug/*.deb "publie/montar-$version-$slug.deb"
+          done
+          scripts/publish-release.sh "$GITHUB_REF_NAME" publie/*.deb

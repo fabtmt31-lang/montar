@@ -195,7 +195,13 @@ class PreferencesPage(QWidget):
         layout.addWidget(self.shortcuts)
         if cache is not None:
             layout.addWidget(self._storage_card(cache))
+        from montar.ui.home.updates_card import UpdatesCard
+
+        self.updates = UpdatesCard(settings)
+        self.updates.changed.connect(self.settingsChanged)
+        layout.addWidget(self.updates)
         layout.addStretch()
+        self._scroll = scroll
         # modules : page à part dans le volet de gauche de l'accueil (« Modules »)
         self.modules_page: QWidget | None = None
         if modules is not None:
@@ -339,6 +345,10 @@ class PreferencesPage(QWidget):
     def _set_disabled(self, disabled: list) -> None:
         self.settings.disabled_modules = list(disabled)
         self.settingsChanged.emit()
+
+    def show_updates(self) -> None:
+        """Fait défiler les préférences jusqu'à la carte des mises à jour."""
+        self._scroll.ensureWidgetVisible(self.updates)
 
     def _set_flag(self, key: str, on: bool) -> None:
         setattr(self.settings, key, on)

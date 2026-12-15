@@ -50,7 +50,10 @@ class NotificationButton(QPushButton):
             text += f" — {ago(item.time)}"
             action = menu.addAction(text)
             action.setToolTip(item.text)
-            if item.path:
+            handler = self.notifications.handlers.get(item.action) if item.action else None
+            if handler is not None:
+                action.triggered.connect(lambda _=False, h=handler: h())
+            elif item.path:
                 action.triggered.connect(
                     lambda _=False, p=item.path: QDesktopServices.openUrl(
                         QUrl.fromLocalFile(str(Path(p).parent))))

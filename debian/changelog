@@ -1,3 +1,15 @@
+montar (1.17.0) unstable; urgency=medium
+
+  * Mises à jour : Préférences → Mises à jour cherche la dernière version publiée
+    sur GitHub (à la demande, ou au démarrage une fois par jour si on l'accepte) ;
+    le paquet .deb (Debian 12 / LMDE, Ubuntu 24.04 / Mint) ou l'installateur
+    Windows est téléchargé, vérifié (SHA-256) puis installé. Notification une
+    seule fois par nouvelle version.
+  * Publication : une étiquette vX.Y.Z crée la release GitHub (nouveautés tirées
+    du changelog) avec les paquets .deb et l'installateur Windows.
+
+ -- Fabien <admin@appsdoc.fr>  Tue, 15 Dec 2026 10:00:00 +0100
+
 montar (1.16.0) unstable; urgency=medium
 
   * Timeline : un clip glissé sur un autre s'insère avant ou après lui, les

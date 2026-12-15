@@ -5,7 +5,9 @@ name: Windows
 on:
   workflow_dispatch:
   push:
-    paths:
+    branches: ["**"]
+    tags: ["v*"]  # version étiquetée : l'installateur va dans la release (étape finale)
+    paths:  # pas pris en compte pour les étiquettes
       - ".github/workflows/windows.yml"
       - "scripts/windows/**"
       - "src/**"
@@ -16,6 +18,8 @@ jobs:
     # UCRT64 seulement : MINGW64 n'a plus ni PyQt6 ni MLT (premier passage du prototype)
     name: MSYS2 UCRT64
     runs-on: windows-latest
+    permissions:
+      contents: write  # publication de l'installateur dans la release (étiquette vX.Y.Z)
     defaults:
       run:
         shell: msys2 {0}
@@ -152,6 +156,15 @@ jobs:
           Start-Sleep 3
           if (Test-Path "$dir\bin") { Write-Error "désinstallation incomplète"; exit 1 }
           "installation, démarrage et désinstallation : OK"
+      - name: Publication dans la release (version étiquetée)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PYTHON: python
+        run: |
+          bash scripts/publish-release.sh "$GITHUB_REF_NAME" dist/montar-*-windows-x64.exe \
+            dist/montar-*-windows-x64-portable.zip
       - uses: actions/upload-artifact@v4
         with:
           name: montar-windows

@@ -41,6 +41,9 @@ class Settings:
     inspector_width: int = 360  # largeur de l'inspecteur
     inspector_pinned: bool = False  # inspecteur en colonne fixe (sinon volet escamotable)
     tour_done: bool = False  # visite guidée de l'écran de montage déjà faite ou passée
+    update_check: bool = False  # recherche des mises à jour au démarrage (sur accord)
+    update_last: float = 0.0  # dernière recherche (horodatage)
+    update_notified: str = ""  # dernière version signalée (une seule notification)
 
     @property
     def projects_path(self) -> Path:

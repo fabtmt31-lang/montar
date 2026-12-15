@@ -20,6 +20,7 @@ class Notification:
     time: float = 0.0
     read: bool = False
     path: str = ""  # fichier à ouvrir (export terminé)
+    action: str = ""  # action de montar au clic (clé de Notifications.handlers)
 
 
 class Notifications:
@@ -27,6 +28,7 @@ class Notifications:
         self.file = file
         self.items: list[Notification] = []
         self.listeners: list[Callable[[], None]] = []
+        self.handlers: dict[str, Callable[[], None]] = {}  # actions au clic (non enregistrées)
         self._load()
 
     def _load(self) -> None:
@@ -55,8 +57,9 @@ class Notifications:
         for listener in list(self.listeners):
             listener()
 
-    def add(self, title: str, text: str = "", kind: str = "info", path: str = "") -> None:
-        self.items.insert(0, Notification(title, text, kind, time.time(), False, path))
+    def add(self, title: str, text: str = "", kind: str = "info", path: str = "",
+            action: str = "") -> None:
+        self.items.insert(0, Notification(title, text, kind, time.time(), False, path, action))
         del self.items[MAX_KEPT:]
         self._changed()
 
