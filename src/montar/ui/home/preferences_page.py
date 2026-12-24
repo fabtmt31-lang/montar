@@ -34,6 +34,10 @@ _THEME_PREVIEW = {
 }
 
 
+_SECTIONS = (("appearance", "Apparence"), ("editing", "Montage"), ("shortcuts", "Raccourcis"),
+             ("projects", "Projets et export"), ("updates", "Mises à jour"))
+
+
 class _ThemeCard(QPushButton):
     def __init__(self, key: str, text: str) -> None:
         super().__init__()
@@ -60,6 +64,14 @@ class _ThemeCard(QPushButton):
         layout.addWidget(t)
         for w in (preview, b, t):
             w.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+
+
+def _card() -> tuple[QFrame, QVBoxLayout]:
+    card = QFrame()
+    card.setProperty("card", True)
+    layout = QVBoxLayout(card)
+    layout.setContentsMargins(24, 8, 24, 8)
+    return card, layout
 
 
 def _row(title: str, subtitle: str, control: QWidget) -> QWidget:
@@ -105,6 +117,15 @@ class PreferencesPage(QWidget):
         layout.setContentsMargins(40, 32, 40, 32)
         layout.setSpacing(20)
         layout.addWidget(label(_("Préférences"), "h1"))
+        # une section à la fois : la page faisait plusieurs écrans de haut
+        self.sections = Segmented([(k, _(t)) for k, t in _SECTIONS], "appearance")
+        self.sections.changed.connect(self.show_section)
+        layout.addWidget(self.sections, 0, Qt.AlignmentFlag.AlignLeft)
+        self._section_cards: dict[str, list[QWidget]] = {k: [] for k, _t in _SECTIONS}
+
+        def add(section: str, card: QWidget) -> None:
+            self._section_cards[section].append(card)
+            layout.addWidget(card)
 
         appearance = QFrame()
         appearance.setProperty("card", True)
@@ -148,17 +169,18 @@ class PreferencesPage(QWidget):
             accents.addWidget(b)
         accents.addStretch()
         al.addLayout(accents)
-        layout.addWidget(appearance)
-
-        general = QFrame()
-        general.setProperty("card", True)
-        gl = QVBoxLayout(general)
-        gl.setContentsMargins(24, 8, 24, 8)
+        add("appearance", appearance)
+        interface, il = _card()
+        add("appearance", interface)
+        general, gl = _card()
+        add("editing", general)
+        projects, pl = _card()
+        add("projects", projects)
         change = button(_("Modifier…"), "secondary")
         change.clicked.connect(self._choose_folder)
         self._folder_row = _row(_("Dossier des projets"), str(settings.projects_path), change)
         self._folder_row.subtitle_label.setProperty("role", "mono")  # type: ignore[attr-defined]
-        gl.addWidget(self._folder_row)
+        pl.addWidget(self._folder_row)
         self.quality = Segmented([("low", _("Basse")), ("medium", _("Moyenne")),
                                   ("full", _("Pleine"))], settings.preview_quality)
         self.quality.changed.connect(self._set_quality)
@@ -170,7 +192,7 @@ class PreferencesPage(QWidget):
             self.language.addItem(name, code)
         self.language.setCurrentIndex(max(0, self.language.findData(settings.language)))
         self.language.currentIndexChanged.connect(self._set_language)
-        gl.addWidget(_row(_("Langue de l'interface"), _("Menus, info-bulles et raccourcis"),
+        il.addWidget(_row(_("Langue de l'interface"), _("Menus, info-bulles et raccourcis"),
                           self.language))
         self.switches: dict[str, Switch] = {}
         for key, title, subtitle in (
@@ -187,21 +209,21 @@ class PreferencesPage(QWidget):
             switch = Switch(getattr(settings, key))
             switch.toggled.connect(lambda on, k=key: self._set_flag(k, on))
             self.switches[key] = switch
-            gl.addWidget(_row(title, subtitle, switch))
-        layout.addWidget(general)
-        layout.addWidget(self._saving_card(settings))
+            (pl if key == "hardware_export" else gl).addWidget(_row(title, subtitle, switch))
+        add("projects", self._saving_card(settings))
         self.shortcuts = ShortcutsCard(settings)
         self.shortcuts.changed.connect(self.settingsChanged)
-        layout.addWidget(self.shortcuts)
+        add("shortcuts", self.shortcuts)
         if cache is not None:
-            layout.addWidget(self._storage_card(cache))
+            add("projects", self._storage_card(cache))
         from montar.ui.home.updates_card import UpdatesCard
 
         self.updates = UpdatesCard(settings)
         self.updates.changed.connect(self.settingsChanged)
-        layout.addWidget(self.updates)
+        add("updates", self.updates)
         layout.addStretch()
         self._scroll = scroll
+        self.show_section("appearance")
         # modules : page à part dans le volet de gauche de l'accueil (« Modules »)
         self.modules_page: QWidget | None = None
         if modules is not None:
@@ -347,8 +369,16 @@ class PreferencesPage(QWidget):
         self.settingsChanged.emit()
 
     def show_updates(self) -> None:
-        """Fait défiler les préférences jusqu'à la carte des mises à jour."""
-        self._scroll.ensureWidgetVisible(self.updates)
+        """Ouvre la section des mises à jour."""
+        self.show_section("updates")
+
+    def show_section(self, key: str) -> None:
+        """Affiche une section des préférences (Apparence, Montage…)."""
+        self.sections.set_current(key)
+        for section, cards in self._section_cards.items():
+            for card in cards:
+                card.setVisible(section == key)
+        self._scroll.verticalScrollBar().setValue(0)
 
     def _set_flag(self, key: str, on: bool) -> None:
         setattr(self.settings, key, on)

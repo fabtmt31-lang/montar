@@ -73,9 +73,9 @@ La colonne « Écran » renvoie aux maquettes du §6.
 ### 3.2 Bibliothèque de médias
 | ID | Exigence | Prio | Écran |
 |----|----------|------|-------|
-| F-MED-01 | Import par glisser-déposer, bouton « Importer » de l'accueil ou « Importer des fichiers » du panneau Médias : vidéo, audio, image. | P1 | 01, 02 |
+| F-MED-01 | Import par glisser-déposer, bouton « Importer » de l'accueil ou « Importer » du panneau Médias : vidéo, audio, image. | P1 | 01, 02 |
 | F-MED-02 | Formats d'entrée minimaux : MP4 (H.264/H.265), MOV, MKV, WebM, AVI ; MP3, WAV, AAC, FLAC, OGG ; JPG, PNG, WebP, GIF. | P1 | — |
-| F-MED-03 | Panneau « Médias du projet » : vignettes, durée, nombre d'éléments, filtres Tout / Vidéos / Images / Sons. Aperçu au survol. | P1 | 02 |
+| F-MED-03 | Panneau « Médias du projet » : vignettes, durée, nombre d'éléments, bouton de filtre (Tout / Vidéos / Images / Audio ; tous / utilisés / non utilisés). Aperçu au survol. | P1 | 02 |
 | F-MED-04 | **Médiathèque** globale : médias déjà utilisés dans les projets, réutilisables (index local, aucun fichier copié). | P2 | 01 |
 | F-MED-05 | Génération de **proxys** (copies basse résolution) pour les fichiers lourds (4K), en tâche de fond. | P2 | — |
 | F-MED-06 | « Enregistrer l'écran » (écran + webcam) et voix off (micro), en local. | P1 (écran, avancé en J5) / P2 (voix off, cf. F-AUD-04) | 01, 02 |
@@ -212,7 +212,7 @@ L'effet Timelapse doit permettre d'**accélérer fortement une partie seulement 
 | F-MOD-08 | Catalogue de modules en ligne (optionnel, désactivable) ; modules de ressources (bibliothèques de musiques, autocollants…). | P3 |
 
 ### 3.12 Préférences
-Les préférences s'organisent en rubriques : **Général**, **Lecture & aperçu**, **Projets & sauvegarde**, **Raccourcis clavier**, **Stockage & cache**, **Extensions** (cf. écran 06).
+Les préférences s'organisent en sections, affichées une à la fois (depuis la 1.18) : **Apparence**, **Montage**, **Raccourcis**, **Projets et export** (sauvegarde, stockage et cache compris), **Mises à jour** ; les modules ont leur propre page dans l'accueil.
 
 | ID | Exigence | Prio |
 |----|----------|------|
@@ -327,7 +327,9 @@ montar/
 │   ├── ui/
 │   │   ├── theme/              # jetons de la charte, feuille de style clair/sombre, icônes, polices
 │   │   ├── home/               # Accueil, Mes projets, Préférences
-│   │   ├── editor/             # en-tête, rail, panneaux, aperçu, inspecteur (timeline au J1)
+│   │   ├── editor/             # en-tête, rail, panneaux, aperçu, inspecteur ; l'écran de
+│   │   │                       # montage est réparti en editor_page, _media, _canvas,
+│   │   │                       # _inserts, _recording et _export
 │   │   └── dialogs/            # Nouveau projet, Export
 │   ├── api.py                  # API publique des modules (montar.api)
 │   ├── plugins/                # gestionnaire : découverte, chargement isolé, installation

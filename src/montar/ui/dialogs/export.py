@@ -32,6 +32,7 @@ from montar.core import mastering as cm
 from montar.core.mastering import Mastering
 from montar.core.project import Project
 from montar.core.timecode import frames_to_timecode, seconds_to_short
+from montar.core.timeline import Timeline
 from montar.engine.export import (
     AUDIO_FORMATS,
     CODEC_LABELS,
@@ -106,13 +107,15 @@ class ExportDialog(QDialog):
                  extra_formats=(), selection: tuple[int, int] | None = None,
                  playhead: int = 0, analysis=None,
                  finition: Callable[[], object] | None = None,
-                 set_mastering: Callable[[Mastering], None] | None = None) -> None:
+                 set_mastering: Callable[[Mastering], None] | None = None,
+                 cut_sound: Callable[[], int] | None = None) -> None:
         super().__init__(parent)
         self.project, self.frames = project, frames
         # finition pro : `finition()` ouvre la fenêtre de réglage et renvoie l'analyse,
         # `set_mastering` enregistre des réglages (annulable dans l'éditeur)
         self.analysis = analysis
         self._finition, self._set_mastering = finition, set_mastering
+        self._cut_sound = cut_sound  # coupe la musique qui dépasse, renvoie la durée
         self.selection, self.playhead = selection, playhead
         # formats des modules (montar.api.ExportFormat), par identifiant
         self.extra = {f.id: f for f in extra_formats}
@@ -144,11 +147,9 @@ class ExportDialog(QDialog):
         else:
             self.preview.setStyleSheet("background: #0B120E; border-radius: 12px;")
         sl.addWidget(self.preview)
-        duration = QLabel(seconds_to_short(frames / max(1, project.fps)), self.preview)
-        duration.setObjectName("ExportDuration")
-        duration.adjustSize()
-        duration.move(PREVIEW_SIZE.width() - duration.width() - 10,
-                      PREVIEW_SIZE.height() - duration.height() - 10)
+        self.duration = QLabel("", self.preview)
+        self.duration.setObjectName("ExportDuration")
+        self._show_duration()
         grid = QGridLayout()
         grid.setHorizontalSpacing(24)
         grid.setVerticalSpacing(8)
@@ -234,6 +235,7 @@ class ExportDialog(QDialog):
         self.part.group.buttonClicked.connect(self._update)
         rl.addWidget(self.part)
         ml.addWidget(self.range_box)
+        ml.addWidget(self._build_tail())
         self.frame_hint = label(_("Image affichée à la tête de lecture ({tc}).").format(
             tc=frames_to_timecode(playhead, fps)), "muted")
         self.frame_hint.setVisible(False)
@@ -346,6 +348,41 @@ class ExportDialog(QDialog):
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
         fit_to_screen(self, self._body.sizeHint().height() + 80)
+
+    # --- musique plus longue que la vidéo ----------------------------------------------
+
+    def _show_duration(self) -> None:
+        d = self.duration
+        d.setText(seconds_to_short(self.frames / max(1, self.project.fps)))
+        d.adjustSize()
+        d.move(PREVIEW_SIZE.width() - d.width() - 10, PREVIEW_SIZE.height() - d.height() - 10)
+
+    def _build_tail(self) -> QWidget:
+        self.tail_box = QFrame()
+        self.tail_box.setObjectName("WarningBox")
+        layout = QHBoxLayout(self.tail_box)
+        layout.setContentsMargins(14, 10, 10, 10)
+        end, sounds = Timeline(self.project).sound_tail()
+        self._has_tail = bool(sounds) and self._cut_sound is not None
+        extra = max((c.end for c in sounds), default=end) - end
+        text = label(_("La musique dépasse la dernière image de {t} : la vidéo finira sur un "
+                       "écran noir.").format(t=seconds_to_short(extra / self.project.fps)),
+                     "small")
+        text.setWordWrap(True)
+        self.tail_button = button(_("Couper la musique à la fin de la vidéo"), "secondary",
+                                  "scissors")
+        self.tail_button.clicked.connect(self._cut_tail)
+        layout.addWidget(text, 1)
+        layout.addWidget(self.tail_button)
+        return self.tail_box
+
+    def _cut_tail(self) -> None:
+        self.frames = self._cut_sound()
+        self.playhead = min(self.playhead, self.frames - 1)
+        self._has_tail = False
+        self.tail_box.hide()
+        self._show_duration()
+        self._update()
 
     # --- finition pro ----------------------------------------------------------------
 
@@ -524,6 +561,7 @@ class ExportDialog(QDialog):
         self.video_box.setVisible(not self.audio_only)
         self.subtitles_box.setVisible(video and bool(self.project.subtitles))
         self.codec_box.setVisible(video)
+        self.tail_box.setVisible(video and self._has_tail)
         self.hardware.setVisible(video and fmt in ("mp4", "mov"))
         for w in (self.quality, self.recommended):
             w.setEnabled(not self.still_image)

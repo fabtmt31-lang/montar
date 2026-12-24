@@ -33,7 +33,8 @@ from montar.media.thumbnails import thumbnail_path
 from montar.platform import paths
 from montar.plugins import default_manager
 from montar.ui.dialogs.new_project import NewProjectDialog, NewProjectParams
-from montar.ui.editor.editor_page import EditorPage, media_file_filter
+from montar.ui.editor.editor_media import media_file_filter
+from montar.ui.editor.editor_page import EditorPage
 from montar.ui.home.brand import BrandPage
 from montar.ui.home.home_page import HomePage, HomeShell
 from montar.ui.home.library import LibraryPage, TrashPage

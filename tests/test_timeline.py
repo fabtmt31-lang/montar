@@ -710,3 +710,25 @@ def test_fades_stay_inside_the_clip():
     assert (clips[0].fade_in, second.fade_out) == (50, 90)
     tl.trim(second.id, "end", 100)
     assert second.fade_out == 50
+
+
+def test_music_longer_than_the_film_is_cut_with_a_fade():
+    tl, _main, _cam, clips, _still = _row(2)  # images jusqu'à 400
+    song = MediaItem("/x/chanson.mp3", "audio", duration=70, has_audio=True)
+    voice = MediaItem("/x/voix.wav", "audio", duration=70, has_audio=True)
+    tl.project.media += [song, voice]
+    music, spoken = tl.add_track("audio"), tl.add_track("audio")
+    spoken.voice = True
+    clip = tl.add_clip(song, music.id, 0)
+    speech = tl.add_clip(voice, spoken.id, 0)
+    end, sounds = tl.sound_tail()
+    assert end == clips[1].end == 400 and sounds == [clip]  # jamais la voix
+    music.locked = True
+    assert not tl.sound_tail()[1]
+    music.locked = False
+    tl.cut_sound_tail()
+    assert clip.end == 400 and clip.fade_out == 2 * tl.fps and speech.end == 70 * tl.fps
+    assert not tl.sound_tail()[1]
+    # quelques images de trop ne valent pas un avertissement
+    clip.duration += tl.fps - 1
+    assert not tl.sound_tail()[1]

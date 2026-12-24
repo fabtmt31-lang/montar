@@ -29,6 +29,8 @@ from PyQt6.QtWidgets import (
     QPushButton,
     QStyleOptionViewItem,
     QVBoxLayout,
+    QWidget,
+    QWidgetAction,
 )
 
 from montar.core.project import MediaItem
@@ -298,46 +300,43 @@ class MediaPanel(QFrame):
         self.missing_box.setVisible(False)
         layout.addWidget(self.missing_box)
 
-        self.import_button = imp = button(_("Importer des fichiers"), "dashed", "plus")
-        imp.clicked.connect(self.importRequested)
-        layout.addWidget(imp)
-        lib = button(_("Médiathèque…"), "ghost", "library",
-                     tooltip=_("Réutiliser un média d'un autre projet"))
-        lib.clicked.connect(self.libraryRequested)
-        self.generate_button = button(_("Créer…"), "ghost", "sparkles",
+        # deux lignes, pour laisser la place aux vignettes : ajouter, puis chercher et filtrer
+        self.import_button = button(_("Importer"), "tonal", "plus",
+                                    tooltip=_("Importer des vidéos, des images ou des sons"))
+        self.import_button.clicked.connect(self.importRequested)
+        self.library_button = button("", "secondary", "library",
+                                     tooltip=_("Médiathèque : réutiliser un média d'un autre "
+                                               "projet"))
+        self.library_button.clicked.connect(self.libraryRequested)
+        self.generate_button = button("", "secondary", "sparkles",
                                       tooltip=_("Créer un fond ou un motif (modules)"))
         self.generate_button.clicked.connect(self.generateRequested)
         row = QHBoxLayout()
-        row.setSpacing(4)
-        row.addWidget(lib, 1)
-        row.addWidget(self.generate_button, 1)
+        row.setSpacing(6)
+        row.addWidget(self.import_button, 1)
+        for b in (self.library_button, self.generate_button):
+            b.setStyleSheet("padding: 8px 10px;")
+            row.addWidget(b)
         layout.addLayout(row)
-
-        chips = QHBoxLayout()
-        chips.setSpacing(4)
-        self._filter_group = QButtonGroup(self)
-        for key, text in _FILTERS:
-            chip = QPushButton(_(text))
-            chip.setProperty("variant", "chip")
-            chip.setProperty("compact", True)
-            chip.setCheckable(True)
-            chip.setChecked(key == "all")
-            chip.setCursor(Qt.CursorShape.PointingHandCursor)
-            chip.clicked.connect(lambda _=False, k=key: self._set_filter(k))
-            self._filter_group.addButton(chip)
-            chips.addWidget(chip)
-        chips.addStretch()
-        layout.addLayout(chips)
 
         self.search = QLineEdit()
         self.search.setPlaceholderText(_("Rechercher par nom"))
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(lambda _t: self._apply_filters())
-        layout.addWidget(self.search)
-        self.usage = Segmented([(k, _(t)) for k, t in _USAGE], "all", compact=True)
-        self.usage.setToolTip(_("Utilisés : médias déjà dans le montage (pastille ✓)"))
-        self.usage.changed.connect(lambda _k: self._apply_filters())
-        layout.addWidget(self.usage)
+        self.filter_button = button("", "toggle", "list-filter")
+        self.filter_button.setCheckable(True)
+        self.filter_button.setMenu(self._build_filters())
+        find = QHBoxLayout()
+        find.setSpacing(6)
+        find.addWidget(self.search, 1)
+        find.addWidget(self.filter_button)
+        layout.addLayout(find)
+        # filtre en cours, en toutes lettres ; un clic le retire
+        self.filter_chip = button("", "chip", "x", tooltip=_("Retirer le filtre"))
+        self.filter_chip.setProperty("compact", True)
+        self.filter_chip.clicked.connect(self.clear_filters)
+        self.filter_chip.hide()
+        layout.addWidget(self.filter_chip, 0, Qt.AlignmentFlag.AlignLeft)
 
         self.grid = _MediaGrid(min_width=110, aspect=16 / 11, title_px=13, radius=10,
                                with_subtitle=False)
@@ -378,7 +377,7 @@ class MediaPanel(QFrame):
         layout.addWidget(self.action_bar)
 
         self.empty_hint = label(_("Glissez des vidéos, images ou sons ici, ou utilisez "
-                                  "« Importer des fichiers ». Glissez ensuite un média vers "
+                                  "« Importer ». Glissez ensuite un média vers "
                                   "la timeline, ou double-cliquez dessus."), "small")
         self.empty_hint.setWordWrap(True)
         self.empty_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -388,6 +387,57 @@ class MediaPanel(QFrame):
         self._headers: dict[str, QListWidgetItem] = {}  # intertitres des rubriques
         self._order: list[str] = []  # ordre affiché (rubriques puis médias)
         self._used: set[str] = set()
+
+    # --- filtres --------------------------------------------------------------------
+
+    def _build_filters(self) -> QMenu:
+        """Menu du bouton de filtre : type de média, et présence dans le montage."""
+        holder = QWidget()
+        box = QVBoxLayout(holder)
+        box.setContentsMargins(12, 10, 12, 12)
+        box.setSpacing(8)
+        box.addWidget(label(_("Type"), "section"))
+        chips = QHBoxLayout()
+        chips.setSpacing(4)
+        self._filter_group = QButtonGroup(self)
+        for key, text in _FILTERS:
+            chip = QPushButton(_(text))
+            chip.setProperty("variant", "chip")
+            chip.setProperty("compact", True)
+            chip.setCheckable(True)
+            chip.setChecked(key == "all")
+            chip.setCursor(Qt.CursorShape.PointingHandCursor)
+            chip.clicked.connect(lambda _=False, k=key: self._set_filter(k))
+            self._filter_group.addButton(chip)
+            chips.addWidget(chip)
+        chips.addStretch()
+        box.addLayout(chips)
+        box.addWidget(label(_("Dans le montage"), "section"))
+        self.usage = Segmented([(k, _(t)) for k, t in _USAGE], "all")
+        self.usage.setToolTip(_("Utilisés : médias déjà dans le montage (pastille ✓)"))
+        self.usage.changed.connect(lambda _k: self._apply_filters())
+        box.addWidget(self.usage)
+        menu = QMenu(self)
+        action = QWidgetAction(menu)
+        action.setDefaultWidget(holder)
+        menu.addAction(action)
+        return menu
+
+    def clear_filters(self) -> None:
+        self.usage.set_current("all")
+        self.set_filter("all")
+
+    def _show_filter(self) -> None:
+        """Le bouton et l'étiquette disent quand la grille ne montre pas tout."""
+        parts = []
+        if self._filter != "all":
+            parts.append(_(dict(_FILTERS).get(self._filter, "Audio")))
+        if self.usage.current() != "all":
+            parts.append(_(dict(_USAGE)[self.usage.current()]))
+        self.filter_button.setChecked(bool(parts))
+        self.filter_button.setToolTip(_("Filtrer les médias"))
+        self.filter_chip.setText(" · ".join(parts))
+        self.filter_chip.setVisible(bool(parts))
 
     # --- sélection ------------------------------------------------------------------
 
@@ -550,6 +600,7 @@ class MediaPanel(QFrame):
             header.setHidden(n == 0)  # rubrique sans média affiché : pas d'intertitre
             count = f"{n} / {totals.get(key, 0)}" if filtered else str(n)
             header.setText(f"{_(_GROUP_NAMES[key])}  ·  {count}")
+        self._show_filter()
         self._update_action_bar()
 
     def _arrange(self) -> None:

@@ -50,6 +50,9 @@ def transition_allowed(kind: str, track_kind: str) -> bool:
     return kind in VIDEO_TRANSITIONS or "." in kind
 
 
+TAIL_FADE = 2  # secondes : fondu d'une musique coupée à la fin de la vidéo
+
+
 class TimelineError(ValueError):
     pass
 
@@ -1077,6 +1080,31 @@ class Timeline:
         clip.source_in = trim
         self.project.clips.append(clip)
         return clip
+
+    def sound_tail(self) -> tuple[int, list[Clip]]:
+        """(fin de la dernière image, sons qui la dépassent d'au moins une seconde).
+
+        Le film dure autant que le clip le plus long : une musique de 70 s sous 15 s d'images
+        laisse 55 s d'écran noir. Les pistes de voix et les pistes verrouillées ne comptent
+        pas, ni un son posé entièrement après les images (placé là exprès)."""
+        kinds = {t.id: t for t in self.project.tracks}
+        end = max((c.end for c in self.project.clips
+                   if kinds[c.track_id].kind != "audio"), default=0)
+        sounds = [c for c in self.project.clips
+                  if kinds[c.track_id].kind == "audio" and not kinds[c.track_id].voice
+                  and not kinds[c.track_id].locked
+                  and c.start < end and c.end >= end + self.fps]
+        return end, sounds
+
+    def cut_sound_tail(self) -> list[Clip]:
+        """Arrête les sons à la dernière image, sur un fondu de sortie de deux secondes
+        (sauf si le clip en a déjà un)."""
+        end, sounds = self.sound_tail()
+        for clip in sounds:
+            self.trim(clip.id, "end", end)
+            if clip.fade_out == 0:
+                clip.fade_out = min(TAIL_FADE * self.fps, clip.duration // 2)
+        return sounds
 
     def add_track(self, kind: str) -> Track:
         if kind not in TRACK_KINDS:

@@ -494,9 +494,11 @@ class TimelineView(QAbstractScrollArea):
         painter.fillPath(path, QColor(self._clip_color(clip, media)))
         painter.setClipPath(path, Qt.ClipOperation.IntersectClip)
         on_audio_track = self.controller.timeline.track(clip.track_id).kind == "audio"
-        text_x = rect.left() + 10
-        if media is not None and media.kind in ("video", "image") and not on_audio_track:
-            text_x = self._paint_thumbnails(painter, media, rect)
+        # le nom suit la partie visible d'un long clip
+        text_x = max(rect.left(), HEADER_W) + 10
+        pictures = media is not None and media.kind in ("video", "image") and not on_audio_track
+        if pictures:
+            self._paint_thumbnails(painter, media, rect)
         if media is not None and media.has_audio and media.kind in ("audio", "video") \
                 and clip.volume > 0 \
                 and (on_audio_track or media.kind == "audio" or self.video_waveforms):
@@ -508,7 +510,8 @@ class TimelineView(QAbstractScrollArea):
         painter.setPen(QColor(p.ink))
         fm = QFontMetrics(f)
         badges = self._badges(clip, media)
-        available = int(rect.right() - text_x - 8 - 30 * len(badges))
+        right = min(rect.right(), self.viewport().width())
+        available = int(right - text_x - 8 - 30 * len(badges))
         if clip.is_text:
             name = clip.text.content.replace("\n", " ") or _("Texte")
             painter.drawPixmap(int(text_x), int(rect.center().y() - 8),
@@ -519,9 +522,17 @@ class TimelineView(QAbstractScrollArea):
             name = media.name if media is not None else ""
         if available > 20:
             name = fm.elidedText(name, Qt.TextElideMode.ElideRight, available)
-            top_label = on_audio_track or (media is not None and media.kind == "audio")
-            ty = rect.top() + (14 if top_label else rect.height() / 2 + 4)
-            painter.drawText(int(text_x), int(ty), name)
+            if pictures:  # étiquette sombre par-dessus les vignettes, à gauche des badges
+                box = QRectF(text_x - 5, rect.top() + 5, fm.horizontalAdvance(name) + 10, 17)
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QColor(23, 38, 30, 190))
+                painter.drawRoundedRect(box, 5, 5)
+                painter.setPen(QColor("#FFFFFF"))
+                painter.drawText(box, Qt.AlignmentFlag.AlignCenter, name)
+            else:
+                top_label = on_audio_track or (media is not None and media.kind == "audio")
+                ty = rect.top() + (14 if top_label else rect.height() / 2 + 4)
+                painter.drawText(int(text_x), int(ty), name)
         # badges à droite de la partie visible du clip (un long clip déborde de l'écran)
         x = min(rect.right(), self.viewport().width()) - 6
         for badge in badges:
@@ -741,11 +752,11 @@ class TimelineView(QAbstractScrollArea):
                 height * 2, Qt.TransformationMode.SmoothTransformation)
         return self._thumb_cache[key]
 
-    def _paint_thumbnails(self, painter: QPainter, media: MediaItem, rect: QRectF) -> float:
-        """Deux vignettes au début du clip (comme la maquette) ; renvoie l'abscisse du texte."""
+    def _paint_thumbnails(self, painter: QPainter, media: MediaItem, rect: QRectF) -> None:
+        """Deux vignettes au début du clip (comme la maquette)."""
         pm = self._thumbnail(media, int(rect.height()))
         if pm is None:
-            return rect.left() + 10
+            return
         tw = pm.width() / 2
         x = rect.left()
         for _i in range(2):
@@ -753,7 +764,6 @@ class TimelineView(QAbstractScrollArea):
                 break
             painter.drawPixmap(QRectF(x, rect.top(), tw, rect.height()), pm, QRectF(pm.rect()))
             x += tw
-        return min(x, rect.right()) + 10
 
     def _paint_waveform(self, painter: QPainter, clip: Clip, media: MediaItem,
                         rect: QRectF, full: bool = False) -> None:
@@ -1487,6 +1497,8 @@ class TimelineView(QAbstractScrollArea):
                     and timeline.track(hit[0].track_id).kind == "video" and hit[0].volume > 0):
                 menu.addAction(_("Détacher l'audio"), lambda: self.controller.edit(
                     _("Détacher l'audio"), lambda t: t.detach_audio(clip_id)))
+            if any(c.id == clip_id for c in timeline.sound_tail()[1]):
+                menu.addAction(_("Couper à la fin de la vidéo"), self.cut_sound_tail)
             self._webcam_actions(menu, hit[0], found)
             menu.addSeparator()
             on_range = found is not None and found[0].id == clip_id
@@ -1533,6 +1545,11 @@ class TimelineView(QAbstractScrollArea):
         self.controller.edit(_("Supprimer la webcam"),
                              lambda t: t.remove_webcam(clip_id, start, end))
         self.clear_range()
+
+    def cut_sound_tail(self) -> None:
+        """Arrête les musiques à la dernière image du film (en fondu)."""
+        self.controller.edit(_("Couper la musique à la fin de la vidéo"),
+                             lambda t: t.cut_sound_tail())
 
     def _volume_action(self, menu: QMenu, track: Track):
         """Curseur « Volume de la piste » intégré au menu contextuel de l'en-tête."""

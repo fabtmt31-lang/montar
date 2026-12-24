@@ -141,6 +141,9 @@ QSlider::sub-page:horizontal {{ background: {forest}; border-radius: 2px; }}
 QSlider::handle:horizontal {{ background: {forest}; width: 16px; height: 16px;
                               margin: -6px 0; border-radius: 8px;
                               border: 2px solid {surface}; }}
+QSlider::sub-page:horizontal:disabled {{ background: {border}; }}
+QSlider::handle:horizontal:disabled {{ background: {border}; }}
+QLabel:disabled, QLineEdit:disabled {{ color: {text_muted}; }}
 
 QCheckBox {{ spacing: 8px; }}
 

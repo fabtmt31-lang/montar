@@ -1,3 +1,28 @@
+montar (1.18.0) unstable; urgency=medium
+
+  * Réglages : le volet s'ouvre à côté de l'aperçu, qui se resserre : l'image,
+    le volume et le plein écran restent visibles sur un écran de 1366 px.
+  * Médias : import, recherche et filtres tiennent sur deux lignes ; le bouton
+    de filtre réunit le type et « utilisés / non utilisés ».
+  * Audio : vrai panneau du son (import, voix off, niveau de chaque piste,
+    musique baissée pendant les voix, sons du projet).
+  * Musique plus longue que la vidéo : signalée à l'export et dans le panneau
+    Audio, coupée en fondu d'un clic.
+  * Timeline : nom des clips lisible par-dessus les vignettes. Insérer,
+    supprimer, accélérer ou refermer un vide suit une règle unique : clips
+    liés synchronisés, transitions gardées, aucun clip recouvert.
+  * Export : un export que MLT referme dès le départ, ou qui n'avance plus,
+    est relancé puis signalé au lieu d'attendre sans fin.
+  * Fermer montar pendant un export demande confirmation.
+  * Préférences : une section à la fois ; fichier écrit d'un seul coup, une
+    copie est reprise s'il est abîmé.
+  * Mises à jour : message neutre tant que rien n'est publié ; sous Windows,
+    l'installateur attend que montar soit fermé.
+  * Effets : curseurs grisés sans clip sélectionné.
+  * CI Windows : versions des paquets MSYS2 figées.
+
+ -- Fabien <admin@appsdoc.fr>  Thu, 24 Dec 2026 19:00:00 +0100
+
 montar (1.17.0) unstable; urgency=medium
 
   * Mises à jour : Préférences → Mises à jour cherche la dernière version

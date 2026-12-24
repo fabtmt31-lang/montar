@@ -22,6 +22,17 @@ L'installateur propose une installation pour soi seul (sans droits d'administrat
 tous les utilisateurs, un raccourci dans le menu Démarrer (et sur le bureau), et l'ouverture
 des projets `.montar` d'un double clic.
 
+## Versions des paquets
+
+MSYS2 ne sert que les dernières versions : une mise à jour (FFmpeg, MLT, frei0r…) pouvait
+casser la compilation sans que montar ait changé. La CI installe donc les versions de
+`scripts/windows/msys2-versions.txt`, reprises dans l'archive de MSYS2 par
+`scripts/windows/install_packages.sh`, et n'y touche plus ensuite.
+
+Pour passer à des versions plus récentes : lancer le workflow « Windows » à la main en
+cochant « latest » ; s'il réussit, recopier dans `msys2-versions.txt` la liste affichée par
+l'étape « Versions installées » (aussi dans l'artefact, `msys2-versions.txt`).
+
 ## Lanceur
 
 `bin\montar.exe` (`scripts/windows/launcher.c`) charge Python dans son propre processus et
