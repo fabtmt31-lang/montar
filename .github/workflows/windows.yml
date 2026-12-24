@@ -50,7 +50,9 @@ jobs:
           missing=""
           for p in python python-pyqt6 qt6-svg mlt ffmpeg curl frei0r-plugins python-numpy \
                    python-pytest swig gcc pkgconf ntldd-git gdb; do
-            if pacman -S --needed --noconfirm "${MINGW_PACKAGE_PREFIX}-$p"; then
+            if pacman -Q "${MINGW_PACKAGE_PREFIX}-$p" 2>/dev/null; then
+              echo "déjà installé : $p"  # version figée : surtout ne pas la mettre à jour
+            elif pacman -S --needed --noconfirm "${MINGW_PACKAGE_PREFIX}-$p"; then
               echo "installé : $p"
             else
               echo "::warning::paquet MSYS2 introuvable : $p"
@@ -65,7 +67,10 @@ jobs:
             | awk '/^Optional Deps/{on=1; print; next} on && /^[^ ]/{on=0} on' \
             | grep -o "${MINGW_PACKAGE_PREFIX}-[^ :]*" | sort -u)
           echo "dépendances facultatives : $deps"
-          for d in $deps; do pacman -S --needed --noconfirm "$d" || echo "::warning::introuvable : $d"; done
+          for d in $deps; do
+            pacman -Q "$d" 2>/dev/null || pacman -S --needed --noconfirm "$d" \
+              || echo "::warning::introuvable : $d"
+          done
       - name: Modules MLT qui ne se chargent pas (DLL manquantes)
         continue-on-error: true
         run: |

@@ -127,6 +127,7 @@ mingw-w64-ucrt-x86_64-p11-kit 0.26.6-1
 mingw-w64-ucrt-x86_64-pango 1.58.2-1
 mingw-w64-ucrt-x86_64-pcre2 10.49-2
 mingw-w64-ucrt-x86_64-pixman 0.46.4-3
+mingw-w64-ucrt-x86_64-pkgconf 1~3.0.11-2
 mingw-w64-ucrt-x86_64-python 3.14.10-4
 mingw-w64-ucrt-x86_64-python-colorama 0.4.6-5
 mingw-w64-ucrt-x86_64-python-iniconfig 2.3.1-1
@@ -157,6 +158,8 @@ mingw-w64-ucrt-x86_64-sord 0.16.22-1
 mingw-w64-ucrt-x86_64-sox 14.4.2.r3239.f3094754-2
 mingw-w64-ucrt-x86_64-speex 1.2.1-1
 mingw-w64-ucrt-x86_64-speexdsp 1.2.1-2
+mingw-w64-ucrt-x86_64-spirv-cross 1~1.4.363.0-1
+mingw-w64-ucrt-x86_64-spirv-tools 3~1.4.363.0-1
 mingw-w64-ucrt-x86_64-sqlite 3.54.1-2
 mingw-w64-ucrt-x86_64-sratom 0.6.22-1
 mingw-w64-ucrt-x86_64-srt 1.5.7-2
@@ -170,7 +173,10 @@ mingw-w64-ucrt-x86_64-tzdata 2026f-1
 mingw-w64-ucrt-x86_64-vamp-plugin-sdk 2.10.0-4
 mingw-w64-ucrt-x86_64-vid.stab 1.1.2-1
 mingw-w64-ucrt-x86_64-vo-amrwbenc 0.1.3-2
+mingw-w64-ucrt-x86_64-vulkan-headers 1~1.4.363.0-1
+mingw-w64-ucrt-x86_64-vulkan-loader 1~1.4.363.0-1
 mingw-w64-ucrt-x86_64-wavpack 5.9.0-1
+mingw-w64-ucrt-x86_64-whisper.cpp 1~1.9.6.r181.g79b11911d-1
 mingw-w64-ucrt-x86_64-windows-default-manifest 20260815-1
 mingw-w64-ucrt-x86_64-wineditline 2.208-1
 mingw-w64-ucrt-x86_64-winpthreads 14.0.0.r757.g7dceb7d77-1
