@@ -6,6 +6,8 @@ Règles :
   son des vidéos ; une piste texte les clips de texte ;
 - deux clips d'une même piste ne se chevauchent jamais, sauf ceux reliés par une
   transition : le clip de droite recouvre alors les dernières images du clip de gauche ;
+- quand une opération décale des clips, un clip lié (la webcam d'un enregistrement) suit le
+  clip qu'il accompagne ; s'il n'a plus de place sur sa piste, il en change (voir `_ripple`) ;
 - un clip vidéo ou audio ne peut pas dépasser la longueur de son média (à sa vitesse).
 """
 from __future__ import annotations
@@ -244,16 +246,95 @@ class Timeline:
         lead = round(media.webcam.get("screen_in", 0.0) * self.fps) if media.webcam else 0
         return max(1, self.default_duration(media) - lead)
 
-    def _ripple_from(self, track_id: str, frame: int, delta: int) -> None:
-        """Décale de `delta` les clips de la piste qui commencent à `frame` ou après, et
-        les clips qui leur sont liés sur d'autres pistes (webcam d'un enregistrement)."""
-        movers = [c for c in self.clips_on(track_id) if c.start >= frame]
-        moved = {c.id for c in movers}
-        for c in list(movers):
-            movers += [m for m in self.group_of(c) if m.id not in moved]
-            moved |= {m.id for m in self.group_of(c)}
-        for c in movers:
-            c.start = max(0, c.start + delta)
+    # --- décalages : la règle commune à toutes les opérations -----------------------------
+
+    def _anchor(self, clip: Clip, track_id: str, ignore: set[str]) -> Clip | None:
+        """Clip de la piste `track_id` que `clip` accompagne : parmi les clips liés, celui
+        joué en même temps (à défaut, le plus proche)."""
+        mates = [c for c in self.group_of(clip) if c.track_id == track_id
+                 and c.id != clip.id and c.id not in ignore]
+        return max(mates, key=lambda c: (min(c.end, clip.end) - max(c.start, clip.start),
+                                         -c.start), default=None)
+
+    def _ripple(self, points: list[tuple[str, int, int]], ignore: set[str] | None = None
+                ) -> None:
+        """Décale des clips. `points` : (piste, image, décalage), les clips de la piste qui
+        commencent à cette image ou après ; la première piste mène. Un clip lié situé sur une
+        autre piste suit celui qu'il accompagne ; si la place est prise, il change de piste
+        plutôt que de recouvrir un autre clip ou de perdre la synchronisation."""
+        ignore = ignore or set()
+        deltas: dict[str, int] = {}
+        for track_id, frame, delta in points:
+            for c in self.clips_on(track_id):
+                if c.start >= frame and c.id not in ignore:
+                    deltas[c.id] = delta
+        lead: list[str] = []
+        followed: set[str] = set()
+        for track_id, _frame, _delta in points:
+            lead.append(track_id)
+            for c in self.project.clips:
+                if not c.group or c.track_id in lead or c.id in ignore or c.id in followed:
+                    continue
+                anchor = self._anchor(c, track_id, ignore)
+                if anchor is not None:
+                    deltas[c.id] = deltas.get(anchor.id, 0)
+                    followed.add(c.id)
+        moved = [c for c in self.project.clips if deltas.get(c.id)]
+        for c in moved:
+            c.start = max(0, c.start + deltas[c.id])
+        self._settle([c for c in moved if c.track_id != points[0][0]])
+
+    def _clashes(self, clip: Clip) -> bool:
+        """Le clip en recouvre-t-il un autre de sa piste (hors transition) ?"""
+        linked = {frozenset((t.left_id, t.right_id)): t.duration
+                  for t in self.transitions_of(clip.id)}
+        for c in self.clips_on(clip.track_id, ignore=clip.id):
+            overlap = min(c.end, clip.end) - max(c.start, clip.start)
+            if overlap > 0 and overlap != linked.get(frozenset((c.id, clip.id)), 0):
+                return True
+        return False
+
+    def _settle(self, clips: list[Clip]) -> None:
+        """Les clips qui en recouvrent un autre passent, au même instant, sur la piste libre
+        du même type la plus proche au-dessus (au besoin une nouvelle)."""
+        for clip in sorted(clips, key=lambda c: c.start):
+            if not self._clashes(clip):
+                continue
+            self._drop_transitions(clip.id)
+            if not self._clashes(clip):
+                continue
+            track = self.track(clip.track_id)
+            same = [t for t in self.project.tracks if t.kind == track.kind]
+            above = list(reversed(same[:same.index(track)]))
+            if track.kind == "audio":  # l'ordre des pistes de son ne change rien
+                above += same[same.index(track) + 1:]
+            free = next((t for t in above if not t.locked
+                         and self._fits(t.id, [(clip.start, clip.end)])), None)
+            if free is None:
+                free = self.insert_track(track.kind, self.project.tracks.index(track))
+            clip.track_id = free.id
+
+    def _open_cut(self, track_id: str, frame: int) -> int:
+        """Point d'insertion à `frame` : au milieu d'une transition, elle est retirée (ses
+        deux clips redeviennent bord à bord) ; au milieu d'un clip, c'est son bord le plus
+        proche. Renvoie l'image où insérer."""
+        frame = max(0, frame)
+        for t in list(self.project.transitions):
+            if t.track_id == track_id and t in self.project.transitions:
+                left, right = self.clip(t.left_id), self.clip(t.right_id)
+                if right.start <= frame <= left.end:
+                    self.remove_transition(t.id)
+                    return left.end
+        under = next((c for c in self.clips_on(track_id) if c.start < frame < c.end), None)
+        if under is None:
+            return frame
+        edge = under.start if frame < (under.start + under.end) / 2 else under.end
+        return self._open_cut(track_id, edge)
+
+    @staticmethod
+    def _clamp_fades(clip: Clip) -> None:
+        clip.fade_in = min(clip.fade_in, clip.duration)
+        clip.fade_out = min(clip.fade_out, clip.duration)
 
     def add_clips(self, medias: list[MediaItem], track_id: str | None, frame: int | None,
                   insert: bool = False) -> list[Clip]:
@@ -272,14 +353,8 @@ class Timeline:
         if not medias:
             raise TimelineError("ces médias ne peuvent pas être placés sur cette piste")
         if insert:
-            room = sum(self.clip_duration(m) for m in medias)
-            # transition à cheval sur le point d'insertion : elle n'a plus lieu d'être
-            for t in list(self.project.transitions):
-                if t.track_id == track_id:
-                    left, right = self.clip(t.left_id), self.clip(t.right_id)
-                    if left.start < frame <= right.start:
-                        self.project.transitions.remove(t)
-            self._ripple_from(track_id, frame, room)
+            frame = self._open_cut(track_id, frame)
+            self._ripple([(track_id, frame, sum(self.clip_duration(m) for m in medias))])
         clips = []
         cursor = frame
         for media in medias:
@@ -304,7 +379,7 @@ class Timeline:
         if gap is None:
             return 0
         start, end = gap
-        self._ripple_from(track_id, end, start - end)
+        self._ripple([(track_id, end, start - end)])
         return end - start
 
     def close_all_gaps(self, track_id: str) -> int:
@@ -467,36 +542,59 @@ class Timeline:
     def move_clip_insert(self, clip_id: str, track_id: str, frame: int) -> Clip:
         """Déplace un clip en l'insérant à `frame` (bord d'un autre clip) : les clips qui
         suivent sur la piste d'arrivée, et ceux qui leur sont liés, se décalent pour lui
-        faire la place. Ses propres clips liés (webcam) le suivent."""
+        faire la place. Sur la même piste, la place qu'il quitte se referme. Ses propres
+        clips liés (webcam) le suivent."""
         clip = self.clip(clip_id)
         track = self.track(track_id)
         if not self.accepts_clip(track, clip):
             raise TimelineError("ce clip ne peut pas aller sur cette piste")
-        frame = max(0, frame)
-        moving = [clip] + [m for m in self.group_of(clip) if m.id != clip.id]
+        moving = self.group_of(clip)
         ids = {c.id for c in moving}
-        delta = frame - clip.start
-        for c in moving:
-            self._drop_transitions(c.id)
-        # transition à cheval sur le point d'insertion : elle n'a plus lieu d'être
-        for t in list(self.project.transitions):
-            if t.track_id == track_id:
-                left, right = self.clip(t.left_id), self.clip(t.right_id)
-                if left.start < frame <= right.start:
-                    self.project.transitions.remove(t)
-        movers = [c for c in self.clips_on(track_id) if c.start >= frame and c.id not in ids]
-        seen = {c.id for c in movers} | ids
-        for c in list(movers):
-            for mate in self.group_of(c):
-                if mate.id not in seen:
-                    movers.append(mate)
-                    seen.add(mate.id)
-        for c in movers:
-            c.start += clip.duration
+        others = [c for c in self.clips_on(track.id) if c.id not in ids]
+        # repère : le clip voisin du point d'insertion (il peut bouger entre-temps)
+        after = next((c for c in others if c.start == frame), None)
+        before = next((c for c in reversed(others) if c.end == frame), None)
+        origin = clip.start
+        if track.id == clip.track_id:
+            left, right = self.neighbour(clip_id, "left"), self.neighbour(clip_id, "right")
+            if clip.start <= frame <= clip.end or \
+                    (after is not None and right is not None and after.id == right.id) or \
+                    (before is not None and left is not None and before.id == left.id):
+                return clip  # il y est déjà
+            end = clip.end - self._overlap_after(clip)
+            length = clip.duration - self._overlaps(clip)
+            for c in moving:
+                self._drop_transitions(c.id)
+            self._ripple([(track.id, end, -length)], ignore=ids)
+            if after is None and before is None and frame >= end:
+                frame -= length
+        else:
+            for c in moving:
+                self._drop_transitions(c.id)
+        if after is not None:
+            frame = after.start
+        elif before is not None:
+            frame = before.end
+        # le clip et les siens ne comptent pas pendant qu'on leur fait la place
+        self.project.clips = [c for c in self.project.clips if c.id not in ids]
+        try:
+            frame = self._open_cut(track.id, frame)
+            self._ripple([(track.id, frame, clip.duration)])
+        finally:
+            self.project.clips += moving
         clip.track_id = track.id
         for c in moving:
-            c.start = max(0, c.start + delta)
+            c.start = frame if c.id == clip.id else max(0, c.start + frame - origin)
+        self._settle([c for c in moving if c.id != clip.id])
         return clip
+
+    def _overlap_after(self, clip: Clip) -> int:
+        after = self.transition_after(clip.id)
+        return after.duration if after is not None else 0
+
+    def _overlaps(self, clip: Clip) -> int:
+        """Images que le clip partage avec ses voisins (transitions)."""
+        return sum(t.duration for t in self.transitions_of(clip.id))
 
     def move_clips(self, clip_ids: list[str], delta: int) -> list[Clip]:
         """Décale ensemble plusieurs clips (sélection multiple), chacun sur sa piste ; refusé
@@ -585,6 +683,7 @@ class Timeline:
             clip.duration = frame - clip.start
         else:
             raise TimelineError(f"bord inconnu : {edge}")
+        self._clamp_fades(clip)
         return clip
 
     def split(self, clip_id: str, frame: int) -> Clip | None:
@@ -609,6 +708,8 @@ class Timeline:
         elif self.available_before(clip) is not None:
             second.source_in = clip.source_in + round(offset * clip.speed)
         clip.duration, clip.fade_out, second.fade_in = offset, 0, 0
+        self._clamp_fades(clip)
+        self._clamp_fades(second)
         if after is not None:
             after.left_id = second.id
         self.project.clips.insert(self.project.clips.index(clip) + 1, second)
@@ -646,12 +747,12 @@ class Timeline:
         return parts
 
     def delete(self, clip_id: str, ripple: bool = False) -> None:
+        if ripple:
+            self.delete_many([clip_id], ripple=True)
+            return
         clip = self.clip(clip_id)
-        overlap = sum(t.duration for t in self.transitions_of(clip_id))
         self._drop_transitions(clip_id)
         self.project.clips.remove(clip)
-        if ripple:  # referme l'espace laissé sur la piste
-            self._shift_from(clip.track_id, clip.end - overlap, -(clip.duration - overlap))
 
     def delete_many(self, clip_ids: list[str], ripple: bool = False) -> None:
         """Supprime des clips ; avec `ripple`, chaque piste referme son espace et les clips
@@ -661,33 +762,43 @@ class Timeline:
             for c in clips:
                 self.delete(c.id)
             return
-        tracks = {c.track_id for c in clips}
-        shifted: dict[str, int] = {}
-        for track_id in tracks:
-            for c in sorted((c for c in clips if c.track_id == track_id),
-                            key=lambda c: c.start, reverse=True):
-                before = {x.id: x.start for x in self.clips_on(track_id)}
-                self.delete(c.id, ripple=True)
-                for x in self.clips_on(track_id):
-                    if x.start != before.get(x.id, x.start):
-                        shifted[x.id] = shifted.get(x.id, 0) + x.start - before[x.id]
-        moved: set[str] = set(shifted)
-        for cid, delta in shifted.items():
-            for mate in self.group_of(self.clip(cid)):
-                if mate.id not in moved and mate.track_id not in tracks:
-                    mate.start = max(0, mate.start + delta)
-                    moved.add(mate.id)
+        # clips liés supprimés ensemble : une seule fermeture, menée par le plus long (l'écran,
+        # sur la piste la plus basse à durée égale)
+        order = {t.id: i for i, t in enumerate(self.project.tracks)}
+        batches: dict[tuple, list[Clip]] = {}
+        for c in clips:
+            batches.setdefault((c.group, c.start) if c.group else (c.id,), []).append(c)
+        for batch in sorted(batches.values(), key=lambda b: -max(c.start for c in b)):
+            batch.sort(key=lambda c: (-c.duration, -order[c.track_id]))
+            points = [(c.track_id, c.end - self._overlap_after(c),
+                       self._overlaps(c) - c.duration) for c in batch]
+            for c in batch:
+                self.delete(c.id)
+            self._ripple(points)
 
     def duplicate_many(self, clip_ids: list[str]) -> list[Clip]:
-        """Duplique des clips ; les copies de clips liés forment leur propre groupe."""
-        groups: dict[str, str] = {}
-        copies = []
+        """Duplique des clips ; les copies de clips liés forment leur propre groupe et se
+        posent ensemble, à la première place libre pour toutes."""
+        batches: dict[str, list[Clip]] = {}
         for cid in dict.fromkeys(clip_ids):
-            original = self.clip(cid)
-            copy_ = self.duplicate(cid)
-            if original.group:
-                copy_.group = groups.setdefault(original.group, new_id())
-            copies.append(copy_)
+            clip = self.clip(cid)
+            batches.setdefault(clip.group or clip.id, []).append(clip)
+        copies = []
+        for batch in batches.values():
+            if len(batch) == 1:
+                copies.append(self.duplicate(batch[0].id))
+                continue
+            offset = max(c.end for c in batch) - min(c.start for c in batch)
+            while (hit := next((o.end - c.start for c in batch for o in self.clips_on(c.track_id)
+                                if o.start < c.end + offset and c.start + offset < o.end),
+                               None)) is not None:
+                offset = hit
+            group = new_id()
+            for c in batch:
+                copy_ = copy.deepcopy(c)
+                copy_.id, copy_.group, copy_.start = new_id(), group, c.start + offset
+                self.project.clips.append(copy_)
+                copies.append(copy_)
         return copies
 
     def duplicate(self, clip_id: str) -> Clip:
@@ -772,31 +883,66 @@ class Timeline:
                 and c.start == clip.start and c.duration == clip.duration]
 
     def set_speed(self, clip_id: str, speed: float) -> Clip:
-        """Change la vitesse ; la durée suit et les clips suivants de la piste se décalent.
-        Un clip lié qui joue en même temps (webcam d'un enregistrement) suit."""
-        clip = self.clip(clip_id)
-        for mate in self._synced(clip):
-            self._set_speed_one(mate.id, speed)
-        return self._set_speed_one(clip_id, speed)
-
-    def _set_speed_one(self, clip_id: str, speed: float) -> Clip:
+        """Change la vitesse ; la durée suit, les clips suivants de la piste se décalent et
+        les transitions sont gardées (raccourcies si le clip devient trop court). Les clips
+        liés joués en même temps (webcam d'un enregistrement, même découpée) suivent."""
         clip = self.clip(clip_id)
         if self.media_of(clip) is None or self.media_of(clip).kind == "image":
             raise TimelineError("la vitesse ne s'applique qu'aux vidéos et aux sons")
-        if self.timing_locked(clip):
-            raise TimelineError("retirez d'abord l'effet qui fixe la vitesse de ce clip")
         speed = max(MIN_SPEED, min(MAX_SPEED, round(speed, 3)))
+        for edge in (clip.start, clip.end):  # la webcam d'un seul tenant : coupée au même endroit
+            for mate in self.group_of(clip):
+                if mate.track_id != clip.track_id and mate.start < edge < mate.end:
+                    self.split(mate.id, edge)
+        mates = [c for c in self.group_of(clip) if c.track_id != clip.track_id
+                 and clip.start <= c.start and c.end <= clip.end]
+        if any(self.timing_locked(c) for c in (clip, *mates)):
+            raise TimelineError("retirez d'abord l'effet qui fixe la vitesse de ce clip")
         if speed == clip.speed:
             return clip
-        self._drop_transitions(clip_id)
-        old_end = clip.end
-        duration = max(1, round(clip.duration * clip.speed / speed))
-        clip.speed = speed
-        clip.duration = min(duration, self.available_after(clip) or duration)
-        clip.fade_in = min(clip.fade_in, clip.duration)
-        clip.fade_out = min(clip.fade_out, clip.duration)
-        self._shift_from(clip.track_id, old_end, clip.end - old_end, ignore=clip.id)
-        return clip
+        chosen = clip
+        if not self.transitions_of(clip.id):  # mène : celui dont une transition est à garder
+            clip = next((c for c in mates if self.transitions_of(c.id)
+                         and (c.start, c.end, c.speed) == (clip.start, clip.end, clip.speed)),
+                        clip)
+            mates = [c for c in mates if c.id != clip.id] + ([chosen] if clip is not chosen
+                                                             else [])
+        links = [(t.left_id, t.right_id, t.kind, t.duration)
+                 for t in self.transitions_of(clip.id)]
+        for _left, _right, _kind, _duration in links:
+            self.remove_transition(self.transitions_of(clip.id)[0].id)
+        loose = [self.clip(cid) for m in mates for t in self.transitions_of(m.id)
+                 for cid in (t.left_id, t.right_id)]
+        start, old_end, ratio = clip.start, clip.end, clip.speed / speed
+        self._set_speed_one(clip, start, old_end, ratio)
+        for mate in mates:
+            self._drop_transitions(mate.id)
+            self._set_speed_one(mate, start, old_end, ratio, clip.end)
+        points = dict.fromkeys([clip.track_id, *(c.track_id for c in mates)])
+        self._ripple([(track_id, old_end, clip.end - old_end) for track_id in points],
+                     ignore={clip.id, *(c.id for c in mates)})
+        for left, right, kind, duration in links:
+            try:
+                self.add_transition(left, right, kind, duration)
+            except TimelineError:
+                pass  # clip devenu trop court pour une transition
+        self._settle(loose)
+        return chosen
+
+    def _set_speed_one(self, clip: Clip, origin: int, old_end: int, ratio: float,
+                       limit: int | None = None) -> None:
+        """Étire ou resserre un clip autour de `origin` : durées multipliées par `ratio`."""
+        first = origin + round((clip.start - origin) * ratio)
+        last = max(first + 1, origin + round((clip.end - origin) * ratio))
+        if limit is not None:
+            first = min(first, limit - 1)
+            last = max(first + 1, min(last, limit))
+        media = self.media_of(clip)
+        if media is not None and media.kind != "image":
+            clip.speed = round(max(MIN_SPEED, min(MAX_SPEED, clip.speed / ratio)), 3)
+        clip.start, clip.duration = first, last - first
+        clip.duration = min(clip.duration, self.available_after(clip) or clip.duration)
+        self._clamp_fades(clip)
 
     def set_reverse(self, clip_id: str, reverse: bool) -> Clip:
         clip = self.clip(clip_id)
@@ -822,9 +968,15 @@ class Timeline:
             raise TimelineError("une image fixe se place sur une piste vidéo")
         if not clip.start <= frame < clip.end:
             raise TimelineError("placez la tête de lecture sur le clip")
-        if frame > clip.start and self.split(clip_id, frame) is None:
+        before = self.transition_before(clip_id)
+        if before is not None and frame < clip.start + before.duration:
             raise TimelineError("impossible de couper ici (transition)")
-        self._shift_from(clip.track_id, frame, duration)
+        if frame > clip.start:  # le clip et les siens (webcam), au même endroit
+            others = {c.id for c in self.group_of(clip)}
+            self.split_at(frame, clip_id)
+            if any(c.start < frame < c.end for c in self.project.clips if c.id in others):
+                raise TimelineError("impossible de couper ici (transition)")
+        self._ripple([(clip.track_id, frame, duration)])
         still = Clip(image.id, clip.track_id, frame, max(1, duration))
         still.transform = copy.deepcopy(clip.transform)
         self.project.clips.append(still)
@@ -1023,13 +1175,24 @@ class Timeline:
             c.duration = max(1, end - c.start)
             c.source_in = round(c.source_in * k)
             c.fade_in, c.fade_out = round(c.fade_in * k), round(c.fade_out * k)
+            self._clamp_fades(c)
             c.keyframes = {name: [[p[0] * k, p[1]] for p in points]
                            for name, points in c.keyframes.items()}
-        for t in self.project.transitions:  # recouvrement exact des deux clips
+        for t in list(self.project.transitions):  # recouvrement exact des deux clips
             left = next((c for c in self.project.clips if c.id == t.left_id), None)
             right = next((c for c in self.project.clips if c.id == t.right_id), None)
             if left is not None and right is not None:
-                t.duration = max(1, left.end - right.start)
+                t.duration = left.end - right.start
+                if t.duration < 1:
+                    self.project.transitions.remove(t)
+        for track in self.project.tracks:  # clips d'une image, arrondis sur leur voisin
+            cursor = 0
+            for c in self.clips_on(track.id):
+                before = self.transition_before(c.id)
+                late = cursor - (before.duration if before is not None else 0) - c.start
+                if late > 0:
+                    c.start, c.duration = c.start + late, max(1, c.duration - late)
+                cursor = c.end
         for m in self.project.markers:
             m.frame = round(m.frame * k)
         for sub in self.project.subtitles:
@@ -1051,11 +1214,36 @@ class Timeline:
         limit = self.max_transition(left, right)
         if limit < 2:
             raise TimelineError("les clips sont trop courts pour une transition")
+        # leurs clips liés qui se suivent aussi (webcams) : fondu de même durée
+        twins = [(a, b) for a, b in self._twin_clips(left, right)
+                 if self.max_transition(a, b) >= 2]
+        limit = min([limit, *(self.max_transition(a, b) for a, b in twins)])
         length = max(2, min(limit, duration or self.fps))
-        self._shift_from(track.id, right.start, -length)
         transition = Transition(track.id, left_id, right_id, kind, length)
         self.project.transitions.append(transition)
+        self.project.transitions += [Transition(a.track_id, a.id, b.id, "dissolve", length)
+                                     for a, b in twins]
+        self._ripple([(track.id, right.start, -length)])
         return transition
+
+    def _twin_clips(self, left: Clip, right: Clip) -> list[tuple[Clip, Clip]]:
+        """Clips liés à `left` et à `right` qui se suivent, comme eux, sur une autre piste."""
+        if not left.group or not right.group:
+            return []
+        return [(a, b) for a in self.group_of(left) for b in self.group_of(right)
+                if a.track_id == b.track_id != left.track_id and a.id != b.id
+                and a.end == b.start == left.end
+                and not self.transition_after(a.id) and not self.transition_before(b.id)]
+
+    def _twin_transitions(self, t: Transition) -> list[Transition]:
+        """Transitions des clips liés (webcams) posées en même temps que `t`."""
+        left, right = self.clip(t.left_id), self.clip(t.right_id)
+        if not left.group or not right.group:
+            return []
+        lefts = {c.id for c in self.group_of(left)}
+        rights = {c.id for c in self.group_of(right)}
+        return [o for o in self.project.transitions if o.track_id != t.track_id
+                and o.left_id in lefts and o.right_id in rights and o.duration == t.duration]
 
     def set_transition(self, transition_id: str, kind: str | None = None,
                        duration: int | None = None) -> Transition:
@@ -1064,19 +1252,25 @@ class Timeline:
             if transition_allowed(kind, self.track(t.track_id).kind):
                 t.kind = kind
         if duration is not None:
-            left, right = self.clip(t.left_id), self.clip(t.right_id)
-            limit = self.max_transition(left, right) + t.duration
-            limit = min(limit, left.duration - 1, right.duration - 1)
-            length = max(2, min(limit, duration))
-            self._shift_from(t.track_id, right.start, t.duration - length)
-            t.duration = length
+            right = self.clip(t.right_id)
+            linked = [t, *self._twin_transitions(t)]
+            limits = []
+            for o in linked:
+                a, b = self.clip(o.left_id), self.clip(o.right_id)
+                limits.append(self.max_transition(a, b))
+            length = max(2, min(*limits, duration))
+            delta = t.duration - length
+            for o in linked:
+                o.duration = length
+            self._ripple([(t.track_id, right.start, delta)])
         return t
 
     def remove_transition(self, transition_id: str) -> None:
         t = self.transition(transition_id)
         right = self.clip(t.right_id)
-        self.project.transitions.remove(t)
-        self._shift_from(t.track_id, right.start, t.duration)
+        for o in [t, *self._twin_transitions(t)]:
+            self.project.transitions.remove(o)
+        self._ripple([(t.track_id, right.start, t.duration)])
 
     def fit_to_media(self, clip_id: str) -> Clip:
         """Après remplacement du média (par une version modifiée, plus courte par exemple) :
@@ -1091,8 +1285,14 @@ class Timeline:
         available = max(1, int((length - clip.source_in) / clip.speed))
         if clip.duration > available:
             clip.duration = available
-            clip.fade_in = min(clip.fade_in, available)
-            clip.fade_out = min(clip.fade_out, available)
+            after = self.transition_after(clip_id)
+            if after is not None:  # la transition garde ce qui recouvre encore la suite
+                right = self.clip(after.right_id)
+                after.duration = clip.end - right.start
+                if after.duration < 2:
+                    self.project.transitions.remove(after)
+                    clip.duration = min(available, right.start - clip.start)
+            self._clamp_fades(clip)
             self.sanitize()
         return clip
 
@@ -1109,8 +1309,9 @@ class Timeline:
 
     def shift_after(self, track_id: str, frame: int, delta: int,
                     ignore: str | None = None) -> None:
-        """Décale de `delta` les clips de la piste commençant à `frame` ou après."""
-        self._shift_from(track_id, frame, delta, ignore)
+        """Décale de `delta` les clips de la piste commençant à `frame` ou après, et ceux
+        qui leur sont liés sur d'autres pistes."""
+        self._ripple([(track_id, frame, delta)], {ignore} if ignore else None)
 
     def _pieces(self, a: Clip, b: Clip) -> bool:
         """`b` est-il la suite exacte de `a` (même média, mêmes réglages, vitesse normale) ?"""
@@ -1196,15 +1397,6 @@ class Timeline:
     def _drop_transitions(self, clip_id: str) -> None:
         self.project.transitions = [t for t in self.project.transitions
                                     if clip_id not in (t.left_id, t.right_id)]
-
-    def _shift_from(self, track_id: str, frame: int, delta: int,
-                    ignore: str | None = None) -> None:
-        """Décale de `delta` les clips de la piste commençant à `frame` ou après."""
-        if delta == 0:
-            return
-        for c in self.clips_on(track_id, ignore=ignore):
-            if c.start >= frame:
-                c.start = max(0, c.start + delta)
 
 
 def snapshot(project: Project) -> bytes:

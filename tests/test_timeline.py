@@ -617,5 +617,96 @@ def test_move_clip_insert_makes_room():
     media, v, a, b, c = _three(tl)  # 0–50, 80–130, 200–250
     tl.move_clip_insert(c.id, v, b.start)  # c avant b
     assert (c.start, b.start) == (80, 130) and a.start == 0
-    tl.move_clip_insert(a.id, v, b.end)  # a entre b et la suite
-    assert a.start == 180 and b.start == 130
+    tl.move_clip_insert(a.id, v, b.end)  # a après b : la place qu'il quitte se referme
+    assert (c.start, b.start, a.start) == (30, 80, 130)
+
+
+def _spans(tl, track_id):
+    return [(c.start, c.end) for c in tl.clips_on(track_id)]
+
+
+def _row(n=3, linked=False):
+    """`n` clips de 200 images bord à bord ; avec `linked`, chacun a sa webcam au-dessus."""
+    p = Project("Suite", fps=25)
+    media = MediaItem("/v.mp4", "video", duration=8.0, width=64, height=36, fps=25,
+                      has_audio=True, id="v")
+    still = MediaItem("/i.png", "image", width=64, height=36, id="i")
+    p.media = [media, still]
+    tl = Timeline(p)
+    main = tl.first_track("video").id
+    cam = tl.add_track("video").id if linked else None
+    clips = []
+    for k in range(n):
+        clips.append(tl.add_clip(media, main))
+        if linked:
+            mate = tl.add_clip(media, cam, clips[-1].start)
+            mate.group = clips[-1].group = f"g{k}"
+    return tl, main, cam, clips, still
+
+
+@pytest.mark.parametrize(("index", "speed", "expected"), [
+    (0, 2, [(0, 100), (75, 275), (275, 475)]),
+    (1, 2, [(0, 200), (175, 275), (275, 475)]),
+    (0, 0.5, [(0, 400), (375, 575), (575, 775)]),
+])
+def test_speed_keeps_the_transition_and_the_following_clips(index, speed, expected):
+    tl, main, _cam, clips, _still = _row()
+    tl.add_transition(clips[0].id, clips[1].id, duration=25)
+    tl.set_speed(clips[index].id, speed)
+    assert _spans(tl, main) == expected
+    assert [t.duration for t in tl.project.transitions] == [25]
+
+
+def test_linked_webcam_follows_transition_freeze_and_speed():
+    tl, main, cam, clips, still = _row(linked=True)
+    t = tl.add_transition(clips[0].id, clips[1].id, "zoom", 25)
+    assert _spans(tl, cam) == _spans(tl, main) == [(0, 200), (175, 375), (375, 575)]
+    assert [x.kind for x in tl.project.transitions] == ["zoom", "dissolve"]  # webcams : fondu
+    tl.set_transition(t.id, duration=50)
+    assert _spans(tl, cam) == _spans(tl, main) == [(0, 200), (150, 350), (350, 550)]
+    tl.remove_transition(t.id)
+    assert not tl.project.transitions
+    assert _spans(tl, cam) == _spans(tl, main) == [(0, 200), (200, 400), (400, 600)]
+    tl.insert_freeze(clips[1].id, 300, still, 50)
+    assert _spans(tl, cam) == [(0, 200), (200, 300), (350, 450), (450, 650)]
+    tl.set_speed(clips[0].id, 2)
+    assert _spans(tl, cam)[:2] == _spans(tl, main)[:2] == [(0, 100), (100, 200)]
+
+
+def test_insert_next_to_a_transition_leaves_no_overlap():
+    for edge in ("end", "start"):
+        tl, main, _cam, clips, still = _row(4)
+        tl.add_transition(clips[1].id, clips[2].id, duration=25)
+        frame = clips[1].end if edge == "end" else clips[2].start
+        tl.add_clips([still], main, frame, insert=True)
+        assert _spans(tl, main) == [(0, 200), (200, 400), (400, 525), (525, 725), (725, 925)]
+        assert not tl.project.transitions
+
+
+def test_reordering_clips_leaves_no_hole():
+    tl, main, _cam, clips, _still = _row(4)
+    tl.add_transition(clips[1].id, clips[2].id, duration=25)
+    tl.move_clip_insert(clips[0].id, main, clips[1].start)  # il y est déjà : rien ne change
+    assert clips[0].start == 0 and tl.project.transitions
+    tl.move_clip_insert(clips[0].id, main, clips[3].start)
+    assert [clips.index(c) for c in tl.clips_on(main)] == [1, 2, 0, 3]
+    assert _spans(tl, main) == [(0, 200), (175, 375), (375, 575), (575, 775)]
+
+
+def test_closing_a_gap_never_covers_a_clip_of_another_track():
+    tl, main, cam, clips, still = _row(2, linked=True)
+    tl.delete_many([c.id for c in tl.group_of(clips[0])])
+    title = tl.add_clip(still, cam, 0)  # image libre là où la webcam va arriver
+    tl.close_all_gaps(main)
+    mate = next(c for c in tl.group_of(clips[1]) if c.id != clips[1].id)
+    assert mate.start == clips[1].start == 0 and title.start == 0
+    assert mate.track_id != title.track_id  # sur une autre piste, toujours synchronisée
+
+
+def test_fades_stay_inside_the_clip():
+    tl, _main, _cam, clips, _still = _row(1)
+    clips[0].fade_in = clips[0].fade_out = 90
+    second = tl.split(clips[0].id, 50)
+    assert (clips[0].fade_in, second.fade_out) == (50, 90)
+    tl.trim(second.id, "end", 100)
+    assert second.fade_out == 50

@@ -193,12 +193,12 @@ def apply(timeline, clip_id: str, start: int, end: int, settings: Settings):
         clip = timeline.split(clip.id, start)
     source_frames = max(1, round(clip.duration * clip.speed))
     produced = output_frames(source_frames, settings, timeline.fps)
-    old_end = clip.end
     data = asdict(settings)
     data.update(locks_timing=True, source_frames=source_frames,
                 previous_speed=clip.speed, previous_volume=clip.volume)
     for t in timeline.transitions_of(clip.id):
         timeline.remove_transition(t.id)
+    old_end = clip.end
     clip.modules[MODULE_ID] = data
     clip.speed = source_frames / produced
     clip.duration = produced
