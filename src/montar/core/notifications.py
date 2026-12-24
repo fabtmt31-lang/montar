@@ -9,6 +9,8 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from montar.core import safe_files
+
 MAX_KEPT = 50
 
 
@@ -46,9 +48,8 @@ class Notifications:
         if self.file is None:
             return
         try:
-            self.file.parent.mkdir(parents=True, exist_ok=True)
-            self.file.write_text(json.dumps([asdict(n) for n in self.items], ensure_ascii=False),
-                                 encoding="utf-8")
+            safe_files.write_text(self.file, json.dumps([asdict(n) for n in self.items],
+                                                        ensure_ascii=False))
         except OSError:
             pass
 

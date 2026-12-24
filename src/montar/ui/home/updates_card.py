@@ -5,8 +5,8 @@ Windows ; sinon la page de téléchargement). Aucune connexion sans action ou ac
 l'utilisateur."""
 from __future__ import annotations
 
+import logging
 import shutil
-import tempfile
 import time
 from pathlib import Path
 
@@ -20,9 +20,12 @@ from montar.core.settings import Settings
 from montar.i18n import _
 from montar.ui.widgets import Switch, button, label
 
+log = logging.getLogger(__name__)
+NO_RELEASE = "-"  # réponse reçue, mais rien n'est encore publié
+
 
 class _Signals(QObject):
-    checked = pyqtSignal(object, str)  # Release ou None, erreur
+    checked = pyqtSignal(object, str)  # Release ou None, erreur (ou NO_RELEASE)
     progress = pyqtSignal(float)
     downloaded = pyqtSignal(object, str)  # chemin ou None, erreur
 
@@ -34,9 +37,14 @@ class _Check(QRunnable):
 
     def run(self) -> None:
         try:
-            self.signals.checked.emit(updates.latest(), "")
-        except updates.UpdateError as exc:
-            self.signals.checked.emit(None, str(exc))
+            release, error = updates.latest(), ""
+        except updates.NoRelease:
+            release, error = None, NO_RELEASE
+        except Exception as exc:  # une erreur dans un fil fermerait montar
+            if not isinstance(exc, updates.UpdateError):
+                log.exception("recherche des mises à jour")
+            release, error = None, str(exc) or type(exc).__name__
+        self.signals.checked.emit(release, error)
 
 
 class _Download(QRunnable):
@@ -46,11 +54,14 @@ class _Download(QRunnable):
 
     def run(self) -> None:
         try:
-            path = updates.download(self.asset, self.folder, self.signals.progress.emit,
-                                    lambda: self.card.cancelled)
-            self.signals.downloaded.emit(path, "")
-        except updates.UpdateError as exc:
-            self.signals.downloaded.emit(None, str(exc))
+            path, error = updates.download(self.asset, self.folder, self.signals.progress.emit,
+                                           lambda: self.card.cancelled), ""
+        except Exception as exc:
+            if not isinstance(exc, updates.UpdateError):
+                log.exception("téléchargement de la mise à jour")
+            path, error = None, str(exc) or type(exc).__name__
+            shutil.rmtree(self.folder, ignore_errors=True)
+        self.signals.downloaded.emit(path, error)
 
 
 class UpdateChecker(QObject):
@@ -78,7 +89,8 @@ class UpdateChecker(QObject):
 
 class UpdatesCard(QFrame):
     changed = pyqtSignal()  # réglages modifiés (à enregistrer)
-    quitRequested = pyqtSignal()  # l'installateur Windows remplace montar : on le ferme
+    # installateur Windows : montar se ferme d'abord, puis le lance (il remplace ses fichiers)
+    quitRequested = pyqtSignal(object)
 
     def __init__(self, settings: Settings, checker: UpdateChecker | None = None) -> None:
         super().__init__()
@@ -166,7 +178,11 @@ class UpdatesCard(QFrame):
         self.check_button.setEnabled(True)
         self.settings.update_last = time.time()
         self.changed.emit()
-        if error:
+        if error == NO_RELEASE:
+            self.release = None
+            self.status.setText(_("Aucune version n'est encore publiée ; vous utilisez la "
+                                  "version {v}.").format(v=__version__))
+        elif error:
             self.release = None
             self.status.setText(_("Vérification impossible : {error}").format(error=error))
         else:
@@ -224,7 +240,7 @@ class UpdatesCard(QFrame):
         self.cancelled, self._downloading = False, True
         self.bar.setValue(0)
         self.status.setText(_("Téléchargement de {name}…").format(name=asset.name))
-        folder = Path(tempfile.mkdtemp(prefix="montar-maj-"))
+        folder = updates.temp_folder()
         self._pool.start(_Download(asset, folder, self._signals, self))
         self._show_actions()
 
@@ -248,11 +264,8 @@ class UpdatesCard(QFrame):
             if answer != QMessageBox.StandardButton.Yes:
                 self.status.setText(_("Installateur téléchargé : {path}").format(path=path))
                 return
-            if not QProcess.startDetached(str(path), []):
-                self.status.setText(_("L'installateur ne s'est pas lancé : {path}")
-                                    .format(path=path))
-                return
-            self.quitRequested.emit()
+            self.status.setText(_("Installateur téléchargé : {path}").format(path=path))
+            self.quitRequested.emit(path)
             return
         pkexec, apt = shutil.which("pkexec"), shutil.which("apt-get")
         if not (pkexec and apt):  # pas d'élévation possible : l'installateur de paquets
@@ -271,7 +284,7 @@ class UpdatesCard(QFrame):
             self.status.setText(_("Mise à jour installée. Fermez puis rouvrez montar pour "
                                   "utiliser la nouvelle version."))
             self.notes.hide()
-            path.unlink(missing_ok=True)
+            shutil.rmtree(path.parent, ignore_errors=True)
         elif code in (126, 127):  # mot de passe refusé ou fenêtre fermée
             self.status.setText(_("Installation annulée."))
         else:

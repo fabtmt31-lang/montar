@@ -991,8 +991,19 @@ class EditorPage(QWidget):
         return self._dirty
 
     def confirm_close(self) -> bool:
-        """Sans sauvegarde automatique, propose d'enregistrer les modifications ; False si
-        l'utilisateur annule la fermeture."""
+        """Prévient si un export est en cours et, sans sauvegarde automatique, propose
+        d'enregistrer les modifications ; False si l'utilisateur annule la fermeture."""
+        job = self._export_job
+        if job is not None and not job.finished:
+            answer = QMessageBox.question(
+                self, _("Export en cours"),
+                _("Un export ou un calcul est en cours ({percent} %). Le fermer maintenant "
+                  "l'annule et aucun fichier ne sera produit.\n\nFermer quand même ?").format(
+                      percent=round(job.progress * 100)),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No)
+            if answer != QMessageBox.StandardButton.Yes:
+                return False
         if self.autosave or not self._dirty:
             return True
         answer = QMessageBox.question(

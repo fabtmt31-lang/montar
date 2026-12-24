@@ -547,7 +547,7 @@ class Project:
         path = Path(path).resolve()
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
+        except (OSError, ValueError) as exc:  # JSON incomplet, octets qui ne sont pas du texte
             raise ProjectError(f"impossible de lire {path} : {exc}") from exc
         if not isinstance(data, dict):
             raise ProjectError(f"{path} n'est pas un projet montar")

@@ -8,9 +8,12 @@ fichier téléchargé est vérifié (empreinte SHA-256 publiée par GitHub) avan
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import re
+import shutil
 import sys
+import tempfile
 import urllib.error
 import urllib.request
 from collections.abc import Callable
@@ -31,6 +34,10 @@ _SHA = re.compile(r"^sha256:([0-9a-f]{64})$")
 
 class UpdateError(RuntimeError):
     pass
+
+
+class NoRelease(UpdateError):
+    """GitHub a répondu, mais aucune version n'est encore publiée : pas une panne."""
 
 
 @dataclass(frozen=True)
@@ -58,9 +65,9 @@ def parse_release(data: bytes) -> Release:
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise UpdateError(f"réponse illisible : {exc}") from exc
     if not isinstance(raw, dict) or not isinstance(raw.get("tag_name"), str):
-        raise UpdateError("aucune version publiée")
+        raise NoRelease("aucune version publiée")
     if raw.get("draft") or raw.get("prerelease"):
-        raise UpdateError("aucune version publiée")
+        raise NoRelease("aucune version publiée")
     version = raw["tag_name"].strip().lstrip("vV")
     if not re.match(r"^\d+(\.\d+)*$", version):
         raise UpdateError(f"numéro de version inconnu : {raw['tag_name']}")
@@ -92,9 +99,9 @@ def latest(timeout: float = 15) -> Release:
             data = response.read(MAX_INFO_BYTES + 1)
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
-            raise UpdateError("aucune version publiée") from exc
+            raise NoRelease("aucune version publiée") from exc
         raise UpdateError(f"GitHub a répondu {exc.code}") from exc
-    except (urllib.error.URLError, OSError, ValueError) as exc:
+    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as exc:
         raise UpdateError(f"connexion impossible : {exc}") from exc
     if len(data) > MAX_INFO_BYTES:
         raise UpdateError("réponse trop volumineuse")
@@ -173,7 +180,7 @@ def download(asset: Asset, folder: Path, progress: Callable[[float], None] | Non
     except UpdateError:
         partial.unlink(missing_ok=True)
         raise
-    except (urllib.error.URLError, OSError, ValueError) as exc:
+    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as exc:
         partial.unlink(missing_ok=True)
         raise UpdateError(f"téléchargement impossible : {exc}") from exc
     if asset.size and received != asset.size:
@@ -184,6 +191,17 @@ def download(asset: Asset, folder: Path, progress: Callable[[float], None] | Non
         raise UpdateError("empreinte incorrecte : fichier refusé")
     partial.replace(target)
     return target
+
+
+TEMP_PREFIX = "montar-maj-"
+
+
+def temp_folder() -> Path:
+    """Dossier de téléchargement neuf ; ceux des mises à jour précédentes sont effacés."""
+    for old in Path(tempfile.gettempdir()).glob(f"{TEMP_PREFIX}*"):
+        if old.is_dir() and not old.is_symlink():
+            shutil.rmtree(old, ignore_errors=True)
+    return Path(tempfile.mkdtemp(prefix=TEMP_PREFIX))
 
 
 def short_notes(notes: str, lines: int = 8) -> str:

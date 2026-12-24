@@ -3211,3 +3211,45 @@ def test_deb_update_is_installed_with_pkexec(app, monkeypatch, tmp_path):
     card.open_installer(source)
     assert wait_until(lambda: card.status.text() == "Installation annulée.")
     card.deleteLater()
+
+
+@needs_ffmpeg
+def test_closing_during_an_export_asks_first(window, media_dir, tmp_path, monkeypatch):
+    """Fermer montar annulait l'export en cours sans rien demander."""
+    editor = imported_editor(window, media_dir, ["clip.mp4"])
+    answers = [QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes]
+    asked = []
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(
+        lambda *a, **k: (asked.append(a[2]), answers.pop(0))[1]))
+
+    class Job:
+        finished, progress, cancelled = False, 0.42, False
+
+        def cancel(self):
+            self.cancelled = True
+
+        def wait(self, _timeout=None):
+            return True
+
+    job = editor._export_job = Job()
+    window.close()
+    assert window.editor is editor and not job.cancelled and "42" in asked[0]
+    # un autre projet ne remplace pas celui dont l'export continue
+    answers.insert(0, QMessageBox.StandardButton.No)
+    assert window.open_project(editor.project.path) is None and window.editor is editor
+    window.close()
+    assert window.editor is None and job.cancelled
+
+
+def test_windows_installer_starts_only_once_closed(window, monkeypatch, tmp_path):
+    from montar.ui import main_window
+
+    started = []
+    monkeypatch.setattr(main_window.QProcess, "startDetached",
+                        staticmethod(lambda path, args: started.append(path) or True))
+    monkeypatch.setattr(window, "close", lambda: False)
+    window._quit_for_update(tmp_path / "setup.exe")
+    assert not started  # fermeture annulée : rien ne se lance
+    monkeypatch.setattr(window, "close", lambda: True)
+    window._quit_for_update(tmp_path / "setup.exe")
+    assert started == [str(tmp_path / "setup.exe")]

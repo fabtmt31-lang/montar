@@ -6,6 +6,7 @@ import json
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
+from montar.core import safe_files
 from montar.core.shortcuts import cleaned as cleaned_shortcuts
 from montar.i18n import LANGUAGES
 from montar.platform import paths
@@ -45,18 +46,37 @@ class Settings:
     update_last: float = 0.0  # dernière recherche (horodatage)
     update_notified: str = ""  # dernière version signalée (une seule notification)
 
+    recovered = ""  # fichier abîmé au chargement : « copie » reprise ou valeurs par « défaut »
+
     @property
     def projects_path(self) -> Path:
         return Path(self.projects_dir) if self.projects_dir else paths.default_projects_dir()
 
     @classmethod
     def load(cls, file: Path) -> Settings:
-        try:
-            data = json.loads(file.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return cls()
-        if not isinstance(data, dict):
-            return cls()
+        """Préférences enregistrées. Fichier abîmé : mis de côté (« .abime »), la copie du
+        dernier démarrage réussi prend sa place, sinon les valeurs par défaut ; `recovered`
+        le dit (« copie » ou « défaut »)."""
+        data, recovered = _read(file), ""
+        if data is None and file.exists():
+            data = _read(_backup(file))
+            recovered = "copie" if data is not None else "défaut"
+            try:
+                file.replace(file.with_name(file.name + ".abime"))
+            except OSError:
+                pass
+        elif data is not None:
+            try:
+                safe_files.write_text(_backup(file), json.dumps(data, ensure_ascii=False,
+                                                                indent=2))
+            except OSError:
+                pass
+        settings = cls._from_dict(data or {})
+        settings.recovered = recovered
+        return settings
+
+    @classmethod
+    def _from_dict(cls, data: dict) -> Settings:
         defaults = cls()
         values = {f.name: data[f.name] for f in fields(cls) if f.name in data
                   and type(data[f.name]) is type(getattr(defaults, f.name))
@@ -82,5 +102,17 @@ class Settings:
         return settings
 
     def save(self, file: Path) -> None:
-        file.parent.mkdir(parents=True, exist_ok=True)
-        file.write_text(json.dumps(asdict(self), ensure_ascii=False, indent=2), encoding="utf-8")
+        safe_files.write_text(file, json.dumps(asdict(self), ensure_ascii=False, indent=2))
+
+
+def _backup(file: Path) -> Path:
+    return file.with_name(file.name + ".bak")
+
+
+def _read(file: Path) -> dict | None:
+    """Contenu du fichier ; None s'il est absent ou illisible."""
+    try:
+        data = json.loads(file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):  # JSON incomplet, octets qui ne sont pas du texte
+        return None
+    return data if isinstance(data, dict) else None

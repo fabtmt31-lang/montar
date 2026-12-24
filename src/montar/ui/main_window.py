@@ -6,7 +6,7 @@ import logging
 import time
 from pathlib import Path
 
-from PyQt6.QtCore import QSize, QTimer
+from PyQt6.QtCore import QProcess, QSize, QTimer
 from PyQt6.QtWidgets import (
     QApplication,
     QDialog,
@@ -120,12 +120,31 @@ class MainWindow(QMainWindow):
         # mises à jour : recherche au démarrage (si acceptée), notification une seule fois
         self.notifications.handlers["updates"] = self.show_updates
         self.preferences.updates.checker.found.connect(self._update_found)
-        self.preferences.updates.quitRequested.connect(self.close)
+        self.preferences.updates.quitRequested.connect(self._quit_for_update)
         if settings.update_check and \
                 time.time() - settings.update_last > updates.CHECK_EVERY:
             QTimer.singleShot(3000, self.preferences.updates.check)
 
+        if settings.recovered:
+            self.notifications.add(
+                _("Préférences"),
+                _("Le fichier des préférences était abîmé : les réglages du démarrage précédent "
+                  "ont été repris.") if settings.recovered == "copie" else
+                _("Le fichier des préférences était abîmé : les réglages d'origine ont été "
+                  "remis."), "error")
+            settings.recovered = ""
+
     # --- mises à jour ----------------------------------------------------------
+
+    def _quit_for_update(self, installer: Path) -> None:
+        """Ferme montar, puis lance l'installateur ; rien n'est lancé si la fermeture est
+        annulée (export en cours, modifications non enregistrées)."""
+        if not self.close():
+            return
+        if not QProcess.startDetached(str(installer), []):
+            QMessageBox.warning(None, _("Installer la mise à jour"),
+                                _("L'installateur ne s'est pas lancé : {path}")
+                                .format(path=installer))
 
     def show_updates(self) -> None:
         if self.editor is not None and self.stack.currentWidget() is self.editor:
@@ -267,8 +286,9 @@ class MainWindow(QMainWindow):
         self.recent.remove(path)
         return project
 
-    def _show_editor(self, project: Project) -> EditorPage:
-        self._close_editor()
+    def _show_editor(self, project: Project) -> EditorPage | None:
+        if not self._close_editor():  # le projet ouvert le reste : fermeture refusée
+            return None
         editor = EditorPage(project, get_engine, self.cache, self.settings.preview_quality,
                             self.modules)
         editor.apply_preferences(self.settings, opening=True)

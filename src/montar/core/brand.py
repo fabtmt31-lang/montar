@@ -9,6 +9,8 @@ import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from montar.core import safe_files
+
 LOGO_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".svg"}
 FONT_EXTENSIONS = {".ttf", ".otf"}
 _COLOR = re.compile(r"^#[0-9A-Fa-f]{6}$")
@@ -28,7 +30,7 @@ class BrandKit:
         kit = cls(folder)
         try:
             data = json.loads((folder / "marque.json").read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+        except (OSError, ValueError):
             data = {}
         if isinstance(data, dict):
             kit.colors = [c.upper() for c in data.get("colors", [])
@@ -36,9 +38,8 @@ class BrandKit:
         return kit
 
     def save(self) -> None:
-        self.folder.mkdir(parents=True, exist_ok=True)
-        (self.folder / "marque.json").write_text(
-            json.dumps({"colors": self.colors}, indent=2), encoding="utf-8")
+        safe_files.write_text(self.folder / "marque.json",
+                              json.dumps({"colors": self.colors}, indent=2))
 
     @property
     def logos_dir(self) -> Path:

@@ -6,6 +6,7 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
+from montar.core import safe_files
 from montar.core.project import Project, ProjectError
 
 MAX_RECENT = 50
@@ -28,15 +29,12 @@ class RecentProjects:
         try:
             data = json.loads(self._store.read_text(encoding="utf-8"))
             return [Path(p) for p in data if isinstance(p, str)]
-        except (OSError, json.JSONDecodeError, TypeError):
+        except (OSError, ValueError, TypeError):
             return []
 
     def _write(self, paths: list[Path]) -> None:
-        self._store.parent.mkdir(parents=True, exist_ok=True)
-        self._store.write_text(
-            json.dumps([str(p) for p in paths[:MAX_RECENT]], ensure_ascii=False, indent=1),
-            encoding="utf-8",
-        )
+        safe_files.write_text(self._store, json.dumps([str(p) for p in paths[:MAX_RECENT]],
+                                                      ensure_ascii=False, indent=1))
 
     def add(self, path: Path) -> None:
         path = path.resolve()

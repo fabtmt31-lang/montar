@@ -10,6 +10,7 @@ import logging
 from dataclasses import asdict, dataclass, field, fields
 from typing import Any
 
+from montar.core import safe_files
 from montar.core.project import ColorAdjust, Grade
 
 log = logging.getLogger(__name__)
@@ -259,6 +260,4 @@ def save_user_preset(name: str, mastering: Mastering) -> None:
     m.preset = name
     m.video.matches, m.video.match_reference = {}, ""
     presets[name] = m.to_dict()
-    path = _user_file()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(presets, ensure_ascii=False, indent=2), encoding="utf-8")
+    safe_files.write_text(_user_file(), json.dumps(presets, ensure_ascii=False, indent=2))

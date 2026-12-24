@@ -12,6 +12,7 @@ import os
 import struct
 import sys
 import threading
+import time
 import zlib
 from math import gcd
 
@@ -901,10 +902,34 @@ class MltAudioOutput(AudioOutput):
             self._graph = None
 
 
+class ExportStalled(Exception):
+    def __init__(self, reason: str, stopped: bool) -> None:
+        super().__init__(reason)
+        self.stopped = stopped  # le rendu a pu être arrêté : on peut recommencer
+
+
+def _is_open(path: str) -> bool | None:
+    """Le fichier est-il ouvert par montar ? None si le système ne le dit pas (Windows)."""
+    try:
+        target = os.stat(path)
+        for fd in os.listdir("/proc/self/fd"):
+            try:
+                found = os.stat(f"/proc/self/fd/{fd}")
+            except OSError:
+                continue
+            if (found.st_dev, found.st_ino) == (target.st_dev, target.st_ino):
+                return True
+    except OSError:
+        return None
+    return False
+
+
 class MltExport(ExportJob):
     """Export par le consommateur MLT « avformat » (FFmpeg), dans un fil dédié."""
 
     POLL = 0.2
+    STALL_START, STALL = 60, 180  # secondes sans avancer (avant la 1re image, ensuite)
+    ATTEMPTS = 3
 
     def __init__(self, spec: TimelineSpec, settings) -> None:
         self.spec, self.settings = spec, settings
@@ -975,6 +1000,44 @@ class MltExport(ExportJob):
             self.finished = True
 
     def _encode(self, output: str, props: dict) -> bool:
+        """Encode ; un rendu qui n'avance plus est arrêté puis relancé."""
+        for attempt in range(1, self.ATTEMPTS + 1):
+            try:
+                return self._encode_once(output, props)
+            except ExportStalled as exc:
+                log.warning("export bloqué à %d/%d (essai %d) : %s", self.done, self.total,
+                            attempt, exc)
+                self.done = 0
+                if not exc.stopped:  # MLT ne rend pas la main : inutile d'insister
+                    break
+        raise RuntimeError("le rendu s'est bloqué ; relancez l'export ou redémarrez montar")
+
+    def _stalled(self, output: str, since: float) -> str:
+        """Le rendu est-il bloqué ? Renvoie la raison (chaîne vide s'il travaille).
+
+        Il arrive que le fil d'encodage de MLT s'arrête dès le départ (fichier vide refermé)
+        sans jamais se déclarer arrêté. Sous Linux, cela se voit : le fichier n'est plus
+        ouvert. Ailleurs, et pour tout autre blocage, c'est l'absence de progrès qui compte
+        (sauf à la fin : la mise en forme d'un gros fichier peut être longue)."""
+        idle = time.monotonic() - since
+        if idle > 2 and os.path.exists(output) and _is_open(output) is False:
+            return "fichier refermé avant la fin"
+        if self.done >= self.total - 1:
+            return ""
+        limit = self.STALL if self.done > 0 else self.STALL_START
+        return f"aucun progrès depuis {idle:.0f} s" if idle > limit else ""
+
+    @staticmethod
+    def _force_stop(consumer) -> bool:
+        """Arrête un rendu bloqué, sans rester bloqué avec lui."""
+        stopper = threading.Thread(target=consumer.stop, name="montar-export-stop", daemon=True)
+        stopper.start()
+        stopper.join(15)
+        return not stopper.is_alive()
+
+    def _encode_once(self, output: str, props: dict) -> bool:
+        if os.path.exists(output):  # reste d'un essai ou d'un plantage
+            os.remove(output)
         use_c_numeric()
         with ENGINE_LOCK:  # le rendu lui-même se fait ensuite dans les fils de MLT
             graph = _TimelineGraph(self.spec)
@@ -994,13 +1057,25 @@ class MltExport(ExportJob):
         self._consumer = consumer
         if consumer.start() != 0:
             return False
+        seen, since = None, time.monotonic()
         while not consumer.is_stopped():
             if self._stop.is_set():
-                consumer.stop()
+                self._force_stop(consumer)
                 break
             self.done = min(self.total, max(self.done, graph.tractor.frame()))
+            state = (self.done, os.path.getsize(output) if os.path.exists(output) else 0)
+            if state != seen:
+                seen, since = state, time.monotonic()
+            elif reason := self._stalled(output, since):
+                finished = state[1] > 0 and self.done >= self.total - 1
+                stopped = self._force_stop(consumer)
+                self._consumer = None
+                if finished and stopped:
+                    break  # tout est écrit : seule l'annonce de la fin manquait
+                raise ExportStalled(reason, stopped)
             self._stop.wait(self.POLL)
-        consumer.stop()
+        else:
+            consumer.stop()
         self._consumer = None
         if self._stop.is_set():
             return False
