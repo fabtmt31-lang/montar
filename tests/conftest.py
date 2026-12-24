@@ -93,3 +93,41 @@ def media_dir(tmp_path_factory) -> Path:
         _ffmpeg("-f", "lavfi", "-i", f"color=c={color}:size=64x36:rate=25:duration=2",
                 "-c:v", "libx264", "-pix_fmt", "yuv420p", str(d / f"{color}.mp4"))
     return d
+
+
+@pytest.fixture(scope="session")
+def app():
+    """Application Qt, une seule pour tous les fichiers de tests : détruite puis recréée,
+    elle emportait le thème (« ThemeManager has been deleted ») et le processus plantait."""
+    pytest.importorskip("PyQt6")
+    from PyQt6.QtWidgets import QApplication
+
+    from montar.ui import gc_guard
+    from montar.ui.theme import theme
+    from montar.ui.theme.manager import load_fonts
+
+    instance = QApplication.instance() or QApplication(["montar-tests"])
+    gc_guard.install(instance)  # comme l'application : jamais dans un autre fil
+    load_fonts()
+    theme().apply("light")
+    return instance
+
+
+@pytest.fixture
+def window(app, isolated_home, monkeypatch):
+    from PyQt6.QtCore import QEvent
+    from PyQt6.QtWidgets import QApplication, QMessageBox
+
+    from montar.core.settings import Settings
+    from montar.ui.main_window import MainWindow
+
+    for name in ("warning", "information"):
+        monkeypatch.setattr(QMessageBox, name, staticmethod(lambda *a, **k: None))
+    w = MainWindow(Settings(tour_done=True), isolated_home / ".config/montar/settings.json")
+    w.show()
+    yield w
+    w.close()
+    # fenêtre détruite tout de suite : laissées à la sortie de Python, les fenêtres des
+    # tests étaient détruites dans le désordre et le processus plantait en se fermant
+    w.deleteLater()
+    QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)

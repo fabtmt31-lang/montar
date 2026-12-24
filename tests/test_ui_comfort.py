@@ -10,13 +10,7 @@ pytest.importorskip("PyQt6")
 from PyQt6.QtCore import QPoint  # noqa: E402
 
 from .conftest import needs_ffmpeg  # noqa: E402
-from .test_ui import (  # noqa: E402, F401
-    app,
-    imported_editor,
-    pump,
-    wait_until,
-    window,
-)
+from .test_ui import imported_editor, pump  # noqa: E402
 
 
 def _long_music(editor):
@@ -34,7 +28,7 @@ def _long_music(editor):
 
 
 @needs_ffmpeg
-def test_settings_drawer_leaves_the_preview_visible(window, media_dir):  # noqa: F811
+def test_settings_drawer_leaves_the_preview_visible(window, media_dir):
     window.resize(1366, 768)
     editor = imported_editor(window, media_dir, ["red.mp4"])
     editor.add_to_timeline(editor.project.media[0])
@@ -59,7 +53,7 @@ def test_settings_drawer_leaves_the_preview_visible(window, media_dir):  # noqa:
 
 
 @needs_ffmpeg
-def test_media_filters_in_one_button(window, media_dir):  # noqa: F811
+def test_media_filters_in_one_button(window, media_dir):
     editor = imported_editor(window, media_dir, ["red.mp4", "photo.png", "son.wav"])
     panel = editor.media_panel
     shown = lambda: {it.text() for it in panel._items.values() if not it.isHidden()}  # noqa: E731
@@ -73,7 +67,7 @@ def test_media_filters_in_one_button(window, media_dir):  # noqa: F811
 
 
 @needs_ffmpeg
-def test_audio_panel_levels_and_sounds(window, media_dir):  # noqa: F811
+def test_audio_panel_levels_and_sounds(window, media_dir):
     editor = imported_editor(window, media_dir, ["photo.png", "son.wav"])
     editor.rail_buttons["audio"].click()
     panel = editor.audio_panel
@@ -105,7 +99,7 @@ def test_audio_panel_levels_and_sounds(window, media_dir):  # noqa: F811
 
 
 @needs_ffmpeg
-def test_music_longer_than_the_video_is_offered_a_cut(window, media_dir, tmp_path):  # noqa: F811
+def test_music_longer_than_the_video_is_offered_a_cut(window, media_dir, tmp_path):
     from montar.ui.dialogs.export import ExportDialog
 
     editor = imported_editor(window, media_dir, ["photo.png", "son.wav"])
@@ -133,7 +127,7 @@ def test_music_longer_than_the_video_is_offered_a_cut(window, media_dir, tmp_pat
 
 
 @needs_ffmpeg
-def test_clip_name_is_written_over_the_thumbnails(window, media_dir):  # noqa: F811
+def test_clip_name_is_written_over_the_thumbnails(window, media_dir):
     editor = imported_editor(window, media_dir, ["red.mp4"])
     editor.add_to_timeline(editor.project.media[0])
     view = editor.timeline.view
@@ -146,14 +140,14 @@ def test_clip_name_is_written_over_the_thumbnails(window, media_dir):  # noqa: F
     assert color.lightness() < 90  # étiquette sombre, au début du clip
 
 
-def test_effect_sliders_are_greyed_without_a_clip(window):  # noqa: F811
+def test_effect_sliders_are_greyed_without_a_clip(window):
     from montar.ui.dialogs.new_project import NewProjectParams
 
     editor = window.create_project(NewProjectParams("Vide", "16:9", "720p", 25))
     assert not any(row.isEnabled() for row in editor.effects_panel._rows.values())
 
 
-def test_preferences_show_one_section_at_a_time(window):  # noqa: F811
+def test_preferences_show_one_section_at_a_time(window):
     prefs = window.preferences
     visible = lambda: [k for k, cards in prefs._section_cards.items()  # noqa: E731
                        if any(not c.isHidden() for c in cards)]
