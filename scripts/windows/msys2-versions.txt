@@ -1,0 +1,2 @@
+# Versions MSYS2 validées par la CI Windows (« pacman -Q »). Pour les renouveler : lancer
+# le workflow Windows à la main avec « latest », puis recopier ici la liste qu'il affiche.

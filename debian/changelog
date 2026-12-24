@@ -1,8 +1,8 @@
 montar (1.17.0) unstable; urgency=medium
 
-  * Mises à jour : Préférences → Mises à jour cherche la dernière version publiée
-    sur GitHub (à la demande, ou au démarrage une fois par jour si on l'accepte) ;
-    le paquet .deb (Debian 12 / LMDE, Ubuntu 24.04 / Mint) ou l'installateur
+  * Mises à jour : Préférences → Mises à jour cherche la dernière version
+    publiée sur GitHub (à la demande, ou au démarrage une fois par jour si on
+    l'accepte) ; le paquet .deb (Debian 12 / LMDE, Ubuntu 24.04 / Mint) ou l'installateur
     Windows est téléchargé, vérifié (SHA-256) puis installé. Notification une
     seule fois par nouvelle version.
   * Publication : une étiquette vX.Y.Z crée la release GitHub (nouveautés tirées

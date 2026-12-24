@@ -4,6 +4,11 @@ name: Windows
 
 on:
   workflow_dispatch:
+    inputs:
+      latest:
+        description: "Dernières versions MSYS2 (au lieu des versions figées)"
+        type: boolean
+        default: false
   push:
     branches: ["**"]
     tags: ["v*"]  # version étiquetée : l'installateur va dans la release (étape finale)
@@ -33,11 +38,18 @@ jobs:
           msystem: UCRT64
           update: true
           install: git
+      - name: Paquets aux versions figées (scripts/windows/msys2-versions.txt)
+        # MSYS2 ne sert que les dernières versions par « pacman -S » : une mise à jour
+        # suffisait à casser la compilation. Les paquets validés sont donc repris un à un
+        # dans l'archive de MSYS2 ; à défaut, dernières versions (étape suivante).
+        if: ${{ !inputs.latest }}
+        run: bash scripts/windows/install_packages.sh scripts/windows/msys2-versions.txt
       - name: Paquets (chacun à part, pour savoir lesquels manquent)
+        # curl : libmltavformat (par ffmpeg) charge libcurl-4.dll, sans toujours en dépendre
         run: |
           missing=""
-          for p in python python-pyqt6 qt6-svg mlt ffmpeg frei0r-plugins python-numpy \
-                   python-pytest swig gcc pkgconf ntldd-git; do
+          for p in python python-pyqt6 qt6-svg mlt ffmpeg curl frei0r-plugins python-numpy \
+                   python-pytest swig gcc pkgconf ntldd-git gdb; do
             if pacman -S --needed --noconfirm "${MINGW_PACKAGE_PREFIX}-$p"; then
               echo "installé : $p"
             else
@@ -64,6 +76,10 @@ jobs:
           done
           # les « api-ms-* / ext-ms-* » sont des ensembles d'API résolus par Windows : ignorés
           echo "fin de l'analyse"
+      - name: Versions installées (à recopier dans msys2-versions.txt une fois validées)
+        run: |
+          mkdir -p prototype-windows
+          pacman -Q | grep "^${MINGW_PACKAGE_PREFIX}-" | tee prototype-windows/msys2-versions.txt
       - name: Bindings Python de MLT
         run: bash scripts/windows/build_mlt_bindings.sh
       - name: Prototype du moteur
@@ -73,8 +89,6 @@ jobs:
       - name: Dossier autonome (Python, Qt, MLT, FFmpeg et DLL)
         run: |
           bash scripts/windows/bundle.sh build/windows/montar
-      - name: Débogueur (pile native en cas de blocage)
-        run: pacman -S --noconfirm --needed mingw-w64-ucrt-x86_64-gdb || true
       - name: Essai du dossier autonome, sans MSYS2
         timeout-minutes: 25
         run: |
