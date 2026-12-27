@@ -33,7 +33,7 @@ class SubtitlesPanel(_Panel):
     autoRequested = pyqtSignal()  # transcription automatique (module « transcription »)
 
     def __init__(self, controller: EditorController) -> None:
-        super().__init__(_("Sous-titres"))
+        super().__init__(_("Sous-titres"), scroll=True)
         self.controller = controller
         self.playhead: Callable[[], int] = lambda: 0  # fourni par l'éditeur
         self.current: str | None = None  # sous-titre en cours d'édition

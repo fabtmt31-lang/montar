@@ -1608,6 +1608,7 @@ def test_keyframes_from_inspector(window, media_dir):
     clip = editor.project.clips[0]
     editor.controller.select(clip.id)
     inspector = editor.inspector
+    inspector.show_theme("image")
     x_row = inspector._animated[0]
     assert inspector.key_hint.isVisibleTo(inspector) and \
         not inspector.remove_key_button.isEnabled()
@@ -2077,6 +2078,7 @@ def test_wheel_scrolls_inspector_instead_of_sliders(window, media_dir):
     editor.add_to_timeline(editor.project.media[0])
     editor.controller.select(editor.project.clips[0].id)
     window.resize(1400, 700)  # inspecteur plus haut que l'écran : il défile
+    editor.show_settings("image")
     pump(100)
     inspector = editor.inspector
     scroll = inspector.findChild(QScrollArea).verticalScrollBar()
@@ -2777,7 +2779,7 @@ def test_timeline_bar_labels_follow_width_and_clip_tooltip(window, media_dir):
     panel.fit_labels(700)
     assert panel.split_button.text() == "" and panel.split_button.toolTip()
     panel.fit_labels(1900)
-    assert panel.add_track_button.text() == "Piste"
+    assert panel.add_track_button.text() == "Ajouter"
     tip = panel.view.clip_tooltip(editor.project.clips[0])
     assert "red.mp4" in tip and "V1" in tip
 
@@ -2807,7 +2809,7 @@ def test_guided_tour_shortcuts_sheet_undo_toast_and_save_pill(app, isolated_home
         assert sheet.rows["ripple_delete"].text() == "Maj+Suppr"
         sheet.deleteLater()
         # « ← Projets », pastille et toast d'annulation
-        assert editor.home_button.text() == "Projets"
+        assert editor.home_button.accessibleName() == "Projets"
         assert editor.save_pill.property("state") == "saved"
         editor.controller.edit("Ajouter une piste", lambda t: t.add_track("video"))
         assert editor.save_pill.property("state") in ("saving", "saved")

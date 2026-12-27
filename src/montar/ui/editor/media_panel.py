@@ -51,7 +51,7 @@ from montar.ui.thumbgrid import (
     ThumbDelegate,
     ThumbGrid,
 )
-from montar.ui.widgets import Segmented, button, label
+from montar.ui.widgets import ElidedLabel, Segmented, button, label
 
 MEDIA_MIME = "application/x-montar-media"  # identifiant du média glissé vers la timeline
 
@@ -277,14 +277,32 @@ class MediaPanel(QFrame):
         self.setObjectName("SidePanel")
         self.setMinimumWidth(SIDE_MIN_WIDTH)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 18, 16, 12)
-        layout.setSpacing(12)
+        layout.setContentsMargins(14, 12, 12, 10)
+        layout.setSpacing(10)
 
+        # titre et outils sur une ligne : la hauteur revient aux vignettes
         head = QHBoxLayout()
-        head.addWidget(label(_("Médias du projet"), "h3"))
-        head.addStretch()
-        self.count_label = label("", "small")
+        head.setSpacing(2)
+        head.addWidget(label(_("Médias"), "h3"))
+        head.addSpacing(6)
+        self.count_label = ElidedLabel("", "small")
         head.addWidget(self.count_label)
+        head.addStretch()
+        self.search_button = button("", "toggle", "search", tooltip=_("Rechercher par nom"))
+        self.search_button.setCheckable(True)
+        self.search_button.toggled.connect(self._toggle_search)
+        self.filter_button = button("", "toggle", "list-filter")
+        self.filter_button.setCheckable(True)
+        self.library_button = button("", "ghost", "library",
+                                     tooltip=_("Médiathèque : réutiliser un média d'un autre "
+                                               "projet"))
+        self.library_button.clicked.connect(self.libraryRequested)
+        self.generate_button = button("", "ghost", "sparkles",
+                                      tooltip=_("Créer un fond ou un motif (modules)"))
+        self.generate_button.clicked.connect(self.generateRequested)
+        for b in (self.search_button, self.filter_button, self.library_button,
+                  self.generate_button):
+            head.addWidget(b)
         layout.addLayout(head)
 
         self.missing_box = QFrame()
@@ -300,37 +318,18 @@ class MediaPanel(QFrame):
         self.missing_box.setVisible(False)
         layout.addWidget(self.missing_box)
 
-        # deux lignes, pour laisser la place aux vignettes : ajouter, puis chercher et filtrer
         self.import_button = button(_("Importer"), "tonal", "plus",
                                     tooltip=_("Importer des vidéos, des images ou des sons"))
         self.import_button.clicked.connect(self.importRequested)
-        self.library_button = button("", "secondary", "library",
-                                     tooltip=_("Médiathèque : réutiliser un média d'un autre "
-                                               "projet"))
-        self.library_button.clicked.connect(self.libraryRequested)
-        self.generate_button = button("", "secondary", "sparkles",
-                                      tooltip=_("Créer un fond ou un motif (modules)"))
-        self.generate_button.clicked.connect(self.generateRequested)
-        row = QHBoxLayout()
-        row.setSpacing(6)
-        row.addWidget(self.import_button, 1)
-        for b in (self.library_button, self.generate_button):
-            b.setStyleSheet("padding: 8px 10px;")
-            row.addWidget(b)
-        layout.addLayout(row)
+        layout.addWidget(self.import_button)
 
         self.search = QLineEdit()
         self.search.setPlaceholderText(_("Rechercher par nom"))
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(lambda _t: self._apply_filters())
-        self.filter_button = button("", "toggle", "list-filter")
-        self.filter_button.setCheckable(True)
+        self.search.hide()
+        layout.addWidget(self.search)
         self.filter_button.setMenu(self._build_filters())
-        find = QHBoxLayout()
-        find.setSpacing(6)
-        find.addWidget(self.search, 1)
-        find.addWidget(self.filter_button)
-        layout.addLayout(find)
         # filtre en cours, en toutes lettres ; un clic le retire
         self.filter_chip = button("", "chip", "x", tooltip=_("Retirer le filtre"))
         self.filter_chip.setProperty("compact", True)
@@ -387,6 +386,13 @@ class MediaPanel(QFrame):
         self._headers: dict[str, QListWidgetItem] = {}  # intertitres des rubriques
         self._order: list[str] = []  # ordre affiché (rubriques puis médias)
         self._used: set[str] = set()
+
+    def _toggle_search(self, on: bool) -> None:
+        self.search.setVisible(on)
+        if on:
+            self.search.setFocus()
+        else:  # une recherche cachée ne doit pas cacher des médias
+            self.search.clear()
 
     # --- filtres --------------------------------------------------------------------
 

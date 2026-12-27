@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
+from dataclasses import fields
 from pathlib import Path
 
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QPixmap
 from PyQt6.QtWidgets import (
     QAbstractSpinBox,
     QButtonGroup,
@@ -43,9 +45,18 @@ from montar.i18n import _
 from montar.ui.editor.controller import EditorController
 from montar.ui.editor.controls import ColorSwatches, SliderRow, Tabs, page, section
 from montar.ui.editor.grading import ColorWheel, CurvesEditor, import_lut
+from montar.ui.editor.sections import LookPicker, Sections
 from montar.ui.labels import TRANSITIONS
 from montar.ui.text_render import FAMILIES
-from montar.ui.widgets import Segmented, button, label, set_icon, shrink
+from montar.ui.widgets import (
+    ElidedLabel,
+    Segmented,
+    button,
+    label,
+    rounded_pixmap,
+    set_icon,
+    shrink,
+)
 
 _KIND = {"video": "Clip vidéo", "image": "Image", "audio": "Son"}
 TEXT_COLORS = ("#17261E", "#FFFFFF", "#2F7A56", "#BFE3CF", "#D9EBB9")
@@ -98,19 +109,41 @@ class Inspector(QFrame):
         body = QWidget()
         scroll.setWidget(body)
         layout = QVBoxLayout(body)
-        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setContentsMargins(16, 4, 16, 16)
         layout.setSpacing(4)
-        self.title = label("", "h3")
-        self.title.setWordWrap(True)
-        self.subtitle = label("", "small")
-        layout.addWidget(self.title)
-        layout.addWidget(self.subtitle)
+        # en-tête fixe : image et nom de l'élément, épingler, fermer
+        head = QHBoxLayout()
+        head.setContentsMargins(16, 10, 8, 8)
+        head.setSpacing(10)
+        self.thumb = QLabel()
+        self.thumb.setFixedSize(58, 34)
+        self.thumb.hide()
+        self.title = ElidedLabel("", "h3", Qt.TextElideMode.ElideMiddle)
+        self.subtitle = ElidedLabel("", "small")
+        names = QVBoxLayout()
+        names.setSpacing(0)
+        names.addWidget(self.title)
+        names.addWidget(self.subtitle)
+        head.addWidget(self.thumb)
+        head.addLayout(names, 1)
+        self.pin_button = button("", "ghost", "pin", tooltip=_(
+            "Épingler : garder les réglages ouverts en colonne"))
+        self.unpin_button = button("", "toggle", "pin", tooltip=_(
+            "Désépingler : les réglages s'ouvrent à la demande, l'aperçu s'élargit"))
+        self.unpin_button.setCheckable(True)
+        self.unpin_button.setChecked(True)
+        self.close_button = button("", "ghost", "x", tooltip=_("Fermer les réglages (Tab)"))
+        for b in (self.pin_button, self.unpin_button, self.close_button):
+            head.addWidget(b)
+        outer.insertLayout(0, head)
+        self.set_pinned(True)  # (après : un bouton sans parent s'ouvrirait en fenêtre)
+        self.thumbnail_for: Callable[[str], str | None] = lambda _path: None
+        self._thumb_path: str | None = None
         self.missing = label("", "small")
         self.missing.setWordWrap(True)
         self.missing.setStyleSheet("color: #B4452F;")
         self.missing.setVisible(False)
         layout.addWidget(self.missing)
-        layout.addSpacing(14)
         self.pages = QStackedWidget()
         layout.addWidget(self.pages)
         layout.addStretch()
@@ -121,6 +154,27 @@ class Inspector(QFrame):
         for w in (self._info, self._clip, self._text, self._transition):
             self.pages.addWidget(w)
         self._follow_gestures()
+
+    def set_pinned(self, pinned: bool) -> None:
+        self.pin_button.setVisible(not pinned)
+        self.close_button.setVisible(not pinned)
+        self.unpin_button.setVisible(pinned)
+        self.unpin_button.setChecked(True)
+
+    def show_theme(self, theme_: str) -> None:
+        """Ouvre un thème des réglages (« color », « image », « audio », « speed »)."""
+        if self.pages.currentWidget() is self._clip:
+            self.clip_tabs.show_tab(theme_)
+
+    def _show_thumb(self, path: str | None) -> None:
+        if path != self._thumb_path:
+            self._thumb_path = path
+            pm = QPixmap(path) if path else QPixmap()
+            if not pm.isNull():
+                self.thumb.setPixmap(rounded_pixmap(pm, self.thumb.size(), 6))
+            else:
+                self.thumb.clear()
+        self.thumb.setVisible(not self.thumb.pixmap().isNull())
 
     def _follow_gestures(self) -> None:
         """Curseurs, roues, saisie du texte : chaque réglage continu devient un geste."""
@@ -270,7 +324,7 @@ class Inspector(QFrame):
             ("flip-vertical-2", _("Retourner verticalement"),
              lambda c: setattr(c.transform, "flip_v", not c.transform.flip_v)),
             ("eraser", _("Réinitialiser la transformation"),
-             lambda c: (setattr(c, "transform", Transform()), c.keyframes.clear())),
+             lambda c: (setattr(c, "transform", Transform()), keyframes.clear_motion(c))),
         ):
             b = button("", "secondary", icon, tooltip=tip)
             set_icon(b, icon, "ink", 18)
@@ -342,21 +396,39 @@ class Inspector(QFrame):
         sl.addWidget(self.speed_hint)
 
         color, cl = page()
-        cl.addWidget(section(_("COULEUR")))
+        self.looks = LookPicker()
+        self.looks.picked.connect(lambda key: self._edit(_("Filtre"), "preset", lambda c: (
+            setattr(c, "preset", key), setattr(c, "preset_amount", 1.0))))
+        cl.addWidget(self.looks)
+        self.look_amount = self._slider(
+            cl, _("Intensité du rendu"), 0, 100, "preset_amount",
+            lambda c: c.preset_amount * 100, lambda c, v: setattr(c, "preset_amount", v / 100))
         for name, title in (("brightness", _("Luminosité")), ("contrast", _("Contraste")),
                             ("saturation", _("Saturation")), ("temperature", _("Température")),
                             ("exposure", _("Exposition"))):
-            self._slider(cl, title, -100, 100, name,
-                         lambda c, n=name: getattr(c.color, n) * 100,
-                         lambda c, v, n=name: setattr(c.color, n, v / 100), _signed)
+            row = self._slider(cl, title, -100, 100, name,
+                               lambda c, n=name: getattr(c.color, n) * 100,
+                               lambda c, v, n=name: setattr(c.color, n, v / 100), _signed)
+            if name == "temperature":
+                row.slider.gradient = ("#4F86E8", "#9AA3A0", "#E89A3C")
         reset = button(_("Réinitialiser les couleurs"), "secondary", "rotate-ccw")
         reset.clicked.connect(lambda: self._edit(_("Couleurs"), "color-reset",
                                                  lambda c: setattr(c, "color", ColorAdjust())))
         cl.addWidget(reset)
-        self._build_grading(cl)
+        self.grading_button = button(_("Étalonnage avancé"), "secondary", "sliders-horizontal",
+                                     tooltip=_("Roues, courbes, teinte, vibrance et LUT"))
+        self.grading_button.setCheckable(True)
+        cl.addWidget(self.grading_button)
+        self.grading_box, gl = page()
+        self._build_grading(gl)
+        self.grading_box.hide()
+        self.grading_button.toggled.connect(self.grading_box.setVisible)
+        cl.addWidget(self.grading_box)
 
-        self.clip_tabs = Tabs([("image", _("Image"), image), ("audio", _("Audio"), audio),
-                               ("speed", _("Vitesse"), speed), ("color", _("Couleur"), color)])
+        self.clip_tabs = Sections([
+            ("color", _("Couleur"), "contrast", color), ("image", _("Cadre"), "crop", image),
+            ("audio", _("Son"), "volume-2", audio), ("speed", _("Vitesse"), "gauge", speed),
+        ], opened="color")
         return self.clip_tabs
 
     # --- étalonnage avancé ----------------------------------------------------------------
@@ -762,6 +834,7 @@ class Inspector(QFrame):
 
     def show_project(self, project: Project) -> None:
         self.clip_id = None
+        self._show_thumb(None)
         self.missing.setVisible(False)
         w, h = project.canvas_size
         self.title.setText(project.name)
@@ -779,6 +852,7 @@ class Inspector(QFrame):
 
     def show_media(self, media: MediaItem) -> None:
         self.clip_id = None
+        self._show_thumb(self.thumbnail_for(media.path) if media.kind != "audio" else None)
         self.missing.setVisible(False)
         self.title.setText(media.name)
         kind = _(_KIND.get(media.kind, media.kind))
@@ -807,6 +881,8 @@ class Inspector(QFrame):
                   fps: int) -> None:
         same = self.clip_id == clip.id
         self.clip_id = clip.id
+        self._show_thumb(self.thumbnail_for(media.path)
+                         if media and media.kind != "audio" else None)
         timing = f"{frames_to_timecode(clip.start, fps)} · {frames_to_timecode(clip.duration, fps)}"
         if clip.is_text:
             first_line = clip.text.content.split("\n")[0] or _("Texte")
@@ -823,11 +899,11 @@ class Inspector(QFrame):
         if audio_track or (media and media.kind == "audio"):
             tabs = ["audio", "speed"]
         elif media and media.kind == "image":
-            tabs = ["image", "color"]
+            tabs = ["color", "image"]
         elif media and media.has_audio:
-            tabs = ["image", "audio", "speed", "color"]
+            tabs = ["color", "image", "audio", "speed"]
         else:
-            tabs = ["image", "speed", "color"]
+            tabs = ["color", "image", "speed"]
         self.clip_tabs.set_visible_tabs(tabs)
         self._refresh_clip(clip, media)
 
@@ -912,12 +988,43 @@ class Inspector(QFrame):
         self._refreshing = True
         for row in self._sliders:
             row.set_value(row.getter(clip))
+        self._summaries(clip)
         self._refreshing = False
+
+    def _summaries(self, clip: Clip) -> None:
+        """Résumé de chaque thème, lisible sans l'ouvrir."""
+        def count(n: int, none: str) -> tuple[str, bool]:
+            if not n:
+                return none, False
+            return (_("1 modifié") if n == 1 else _("{n} modifiés").format(n=n)), True
+
+        colors = sum(1 for f in fields(clip.color) if getattr(clip.color, f.name))
+        colors += bool(clip.preset) + (not clip.grade.is_identity())
+        self.clip_tabs.set_summary("color", *count(colors, _("Aucun réglage")))
+        neutral = Transform()
+        frame = sum(1 for f in fields(neutral)
+                    if getattr(clip.transform, f.name) != getattr(neutral, f.name))
+        frame += bool(clip.fade_in) + bool(clip.fade_out)
+        if keyframes.key_frames(clip):
+            self.clip_tabs.set_summary("image", _("Animé"), True)
+        else:
+            self.clip_tabs.set_summary("image", *count(frame, _("Plein écran")))
+        sound = clip.audio != AudioAdjust()
+        if keyframes.volume_points(clip):
+            self.clip_tabs.set_summary("audio", _("Courbe"), True)
+        else:
+            self.clip_tabs.set_summary(
+                "audio", _("Coupé") if clip.volume == 0 else _pct(clip.volume * 100),
+                sound or clip.volume != 1.0)
+        speed = _("Normale") if clip.speed == 1.0 else f"× {clip.speed:.3g}".replace(".", ",")
+        if clip.reverse:
+            speed += " · " + _("inversée")
+        self.clip_tabs.set_summary("speed", speed, clip.speed != 1.0 or clip.reverse)
 
     def refresh_playhead(self) -> None:
         """La tête de lecture a bougé : valeurs animées et clé courante à jour."""
         clip = self._clip_obj() if self.pages.currentWidget() is self._clip else None
-        if clip is None or not clip.keyframes:
+        if clip is None or not keyframes.key_frames(clip):
             if clip is not None:
                 self.remove_key_button.setEnabled(False)
             return
@@ -948,6 +1055,10 @@ class Inspector(QFrame):
         self._refreshing = True
         for row in self._sliders:
             row.set_value(row.getter(clip))
+        self._summaries(clip)
+        self.looks.set_current(clip.preset)
+        self.looks.set_image(self._thumb_path)
+        self.look_amount.setVisible(bool(clip.preset))
         self.fit.set_current(clip.transform.fit)
         self._speed_buttons.setExclusive(False)
         for b in self._speed_buttons.buttons():

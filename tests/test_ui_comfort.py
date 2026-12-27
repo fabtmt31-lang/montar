@@ -127,7 +127,7 @@ def test_music_longer_than_the_video_is_offered_a_cut(window, media_dir, tmp_pat
 
 
 @needs_ffmpeg
-def test_clip_name_is_written_over_the_thumbnails(window, media_dir):
+def test_clip_name_has_its_own_band_above_the_thumbnails(window, media_dir):
     editor = imported_editor(window, media_dir, ["red.mp4"])
     editor.add_to_timeline(editor.project.media[0])
     view = editor.timeline.view
@@ -136,8 +136,13 @@ def test_clip_name_is_written_over_the_thumbnails(window, media_dir):
     rect = view.clip_rect(editor.project.clips[0])
     image = view.viewport().grab().toImage()
     ratio = image.devicePixelRatio()
-    color = image.pixelColor(int((rect.left() + 7) * ratio), int((rect.top() + 14) * ratio))
-    assert color.lightness() < 90  # étiquette sombre, au début du clip
+    band = [image.pixelColor(int((rect.left() + x) * ratio), int((rect.top() + y) * ratio))
+            for x in range(10, 50) for y in range(4, 14)]
+    # le nom, sombre sur la couleur de la piste : pas une trace de la vignette rouge
+    assert min(c.lightness() for c in band) < 90
+    assert not any(c.red() > c.green() + 60 for c in band)
+    below = image.pixelColor(int((rect.left() + 30) * ratio), int((rect.top() + 24) * ratio))
+    assert below.red() > below.green() + 60  # la vignette commence sous le bandeau
 
 
 def test_effect_sliders_are_greyed_without_a_clip(window):

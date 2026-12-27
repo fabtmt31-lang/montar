@@ -4,7 +4,9 @@
 Chaque fonction renvoie une liste de (service MLT, propriétés)."""
 from __future__ import annotations
 
-from montar.core.project import ColorAdjust, Effects
+from dataclasses import replace
+
+from montar.core.project import Clip, ColorAdjust, Effects, Grade
 
 Filters = list[tuple[str, dict[str, object]]]
 
@@ -21,6 +23,21 @@ PRESETS = {
 }
 
 _SEPIA = ((0.393, 0.769, 0.189), (0.349, 0.686, 0.168), (0.272, 0.534, 0.131))
+
+
+def has_look(clip: Clip | None) -> bool:
+    """Le clip a-t-il des réglages de couleur (réglages simples, rendu, étalonnage) ?"""
+    return clip is not None and not clip.is_text and (
+        not clip.color.is_identity() or bool(clip.preset) or not clip.grade.is_identity())
+
+
+def without_look(spec, clip_id: str):
+    """La même timeline, le clip `clip_id` montré sans ses réglages de couleur."""
+    def plain(clip):
+        return clip if clip.key != clip_id else replace(
+            clip, color=ColorAdjust(), preset="", grade=Grade(), lut="")
+    return replace(spec, tracks=tuple(
+        replace(t, clips=tuple(plain(c) for c in t.clips)) for t in spec.tracks))
 
 
 def _eq(brightness: float = 0.0, contrast: float = 1.0, saturation: float = 1.0) -> Filters:

@@ -245,3 +245,25 @@ def test_vhs_tape_sound_changes_the_audio(engine, media_dir, tmp_path):
         return target.read_bytes()
 
     assert export("net.wav", ()) != export("vhs.wav", tuple(vhs.sound(values)))
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("fps", [25, 50])
+def test_volume_curve_is_heard(engine, media_dir, tmp_path, fps):
+    """Le son suit la courbe, aussi à l'export dans une autre fréquence d'images."""
+    import wave
+    from array import array
+
+    keys = (("volume", ((0, 1.0), (25, 1.0), (26, 0.25), (49, 0.25))),)
+    clip = ClipSpec(str(media_dir / "son.wav"), "audio", 0, 50, keyframes=keys)
+    spec = TimelineSpec(Canvas(64, 36, 25), (TrackSpec("audio", False, False, (clip,)),))
+    target = tmp_path / "courbe.wav"
+    assert _run(engine, spec, ExportSettings(str(target), "wav", "", 0, 0, fps)).error == ""
+    with wave.open(str(target)) as f:
+        step = f.getframerate() * f.getnchannels()
+        samples = array("h", f.readframes(f.getnframes()))
+
+    def peak(start, end):
+        return max(abs(v) for v in samples[int(start * step):int(end * step)])
+
+    assert peak(1.3, 1.8) / peak(0.2, 0.8) == pytest.approx(0.25, abs=0.03)

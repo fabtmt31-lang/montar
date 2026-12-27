@@ -1,3 +1,27 @@
+montar (1.19.0) unstable; urgency=medium
+
+  * Montage par étapes, en haut de l'éditeur : Monter, Habiller, Son, Image,
+    Finir. Chaque étape ouvre le bon panneau ; tout reste accessible depuis
+    le volet de gauche.
+  * L'aperçu prend la première place : en-tête compacte, volet de gauche qui
+    se replie d'un second clic, ou tout seul quand la fenêtre est étroite et
+    que les réglages s'ouvrent.
+  * Timeline : les actions du clip choisi (couper, vitesse, volume, couleur…)
+    sont réunies dans une barre ; vignettes sur toute la longueur des clips,
+    nom dans un bandeau. Des fichiers se déposent directement dessus.
+  * Son : table de mixage par piste avec niveaux, voix nettoyées d'une case,
+    courbe de volume à dessiner sur les clips sonores.
+  * Réglages : thèmes repliables avec leur résumé, rendus de couleur en
+    vignettes, remise à zéro de chaque curseur, avant / après dans l'aperçu.
+  * Finir : passages noirs, musique qui dépasse, fichiers manquants et pistes
+    muettes sont signalés avant l'export.
+  * Accueil : reprendre le dernier projet là où il a été laissé.
+  * Export : sur un ordinateur très chargé, un encodage arrêté dès le départ
+    est relancé ; un fichier incomplet n'est plus donné pour bon.
+  * Corrigé : plantage possible en changeant la couleur d'accent.
+
+ -- Fabien <admin@appsdoc.fr>  Sun, 27 Dec 2026 11:00:00 +0100
+
 montar (1.18.0) unstable; urgency=medium
 
   * Réglages : le volet s'ouvre à côté de l'aperçu, qui se resserre : l'image,

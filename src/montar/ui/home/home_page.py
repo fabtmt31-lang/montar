@@ -17,6 +17,7 @@ from PyQt6.QtWidgets import (
     QMenu,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -114,8 +115,9 @@ def _tile(title: str, subtitle: str, primary: bool = False,
     s = ElidedLabel(subtitle, "small")
     if primary:
         s.setStyleSheet("color: rgba(255,255,255,0.85);")
-    texts.addWidget(t)
-    texts.addWidget(s)
+    for w in (t, s):  # toute la largeur de la tuile, pas seulement celle du sous-titre
+        w.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        texts.addWidget(w)
     texts.addStretch()
     layout.addLayout(texts, 1)
     for w in tile.findChildren(QWidget):
@@ -313,10 +315,7 @@ class HomePage(QWidget):
         if compact:
             head.addWidget(self.view_mode)
         else:
-            see_all = button(_("Tous les projets"), "ghost")
-            see_all.setStyleSheet(f"color: {theme().palette.forest};")
-            theme().changed.connect(lambda: see_all.setStyleSheet(
-                f"color: {theme().palette.forest};"))
+            see_all = button(_("Tous les projets"), "accent")
             see_all.clicked.connect(self.showAllRequested)
             head.addWidget(see_all)
         recent.addLayout(head)

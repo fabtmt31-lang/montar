@@ -110,7 +110,14 @@ def app():
     gc_guard.install(instance)  # comme l'application : jamais dans un autre fil
     load_fonts()
     theme().apply("light")
-    return instance
+    yield instance
+    # widgets encore retenus par un cycle : détruits avant l'application, pas après elle
+    import gc
+
+    from PyQt6.QtCore import QEvent
+
+    gc.collect()
+    QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
 
 
 @pytest.fixture

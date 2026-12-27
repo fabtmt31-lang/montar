@@ -6,15 +6,18 @@ Un clic replie le vu-mètre en un mince trait ; un autre clic le rouvre."""
 from __future__ import annotations
 
 from PyQt6.QtCore import QRectF, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QPainter
+from PyQt6.QtGui import QColor, QFont, QPainter
 from PyQt6.QtWidgets import QWidget
 
 from montar.i18n import _
 from montar.ui.theme import theme
+from montar.ui.theme.tokens import FONT_MONO
 
 GREEN, GOLD, ORANGE = "#3FA66B", "#D4A23A", "#E07A2E"
 GOLD_FROM, ORANGE_FROM = 0.75, 0.90  # −10 dB, −4 dB sur l'échelle IEC
-WIDE, FOLDED = 22, 6
+WIDE, FOLDED, LARGE = 22, 6, 78
+# graduations (dB) et leur place sur l'échelle IEC 60268-18
+SCALE = ((0, 1.0), (-6, 0.85), (-12, 0.70), (-20, 0.50), (-30, 0.30), (-40, 0.15))
 DECAY = 0.82  # retombée des barres à chaque rafraîchissement sans nouveau niveau
 HOLD_FRAMES = 30  # crête maintenue ~1 s avant de redescendre
 
@@ -29,6 +32,7 @@ class VuMeter(QWidget):
         self._hold = [0, 0]
         self._target = [0.0, 0.0]  # derniers niveaux reçus
         self.expanded = True
+        self.large = False  # étape Son : barres larges et graduées
         self.setFixedWidth(WIDE)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self._update_tooltip()
@@ -43,10 +47,18 @@ class VuMeter(QWidget):
 
     def set_expanded(self, on: bool) -> None:
         self.expanded = on
-        self.setFixedWidth(WIDE if on else FOLDED)
+        self.setFixedWidth(self._full_width() if on else FOLDED)
         self._update_tooltip()
         self.update()
         self.toggled.emit(on)
+
+    def set_large(self, on: bool) -> None:
+        self.large = on
+        if on or self.expanded:  # replié à la main : l'étape Son le rouvre
+            self.set_expanded(True)
+
+    def _full_width(self) -> int:
+        return LARGE if self.large else WIDE
 
     def _update_tooltip(self) -> None:
         self.setToolTip(_("Vu-mètre (gauche, droite) — cliquer pour le replier") if self.expanded
@@ -89,8 +101,17 @@ class VuMeter(QWidget):
             painter.setBrush(back)
             painter.drawRoundedRect(QRectF(2, 0, 2, h), 1, 1)
             return
-        bar_w, gap = 7.0, 4.0
-        x0 = (self.width() - 2 * bar_w - gap) / 2
+        bar_w, gap = (14.0, 6.0) if self.large else (7.0, 4.0)
+        x0 = 6.0 if self.large else (self.width() - 2 * bar_w - gap) / 2
+        if self.large:
+            font = QFont(FONT_MONO)
+            font.setPixelSize(10)
+            painter.setFont(font)
+            painter.setPen(QColor(p.text_muted))
+            for value, share in SCALE:
+                y = min(max(h * (1 - share), 6.0), h - 6.0)
+                painter.drawText(QRectF(x0 + 2 * bar_w + gap + 7, y - 7, 34, 14),
+                                 Qt.AlignmentFlag.AlignVCenter, f"{value}".replace("-", "−"))
         back = QColor(p.text_muted)
         back.setAlpha(40)
         for i in range(2):

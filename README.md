@@ -27,6 +27,13 @@ projet.
 - la finition peut être **vue et écoutée dans l'aperçu** de l'éditeur ; les préréglages
   personnels sont enregistrés dans `~/.config/montar/finition.json`.
 
+**Version 1.19** (1.19.0) : nouvelle interface. L'aperçu occupe la première place, le volet
+de gauche se replie et le montage avance par étapes (Monter, Habiller, Son, Image, Finir).
+Barre d'actions du clip dans la timeline, table de mixage avec niveaux, courbe de volume
+dessinée sur les clips sonores, réglages repliables par thème, rendus de couleur en
+vignettes, avant / après, vérifications avant l'export et accueil qui reprend le dernier
+projet où il a été laissé.
+
 **Version 1.18** (1.18.0) : fiabilité et confort. Le volet des réglages ne couvre plus
 l'aperçu ; panneau Médias plus compact, vrai panneau Audio (niveaux des pistes, voix off,
 sons du projet), musique trop longue signalée et coupée en fondu d'un clic, noms des clips
@@ -323,7 +330,7 @@ Les versions publiées sont sur la page
 LMDE 6 ou Ubuntu 24.04 / Mint 22, installateur et version portable pour Windows.
 
 ```sh
-sudo apt install ./montar-1.18.0-ubuntu-24.04.deb
+sudo apt install ./montar-1.19.0-ubuntu-24.04.deb
 ```
 
 Ensuite, montar propose lui-même les nouvelles versions (Préférences → Mises à jour). Le
@@ -331,8 +338,8 @@ paquet est aussi produit par l'intégration continue (onglet *Actions*, artefact
 `montar-deb-*`) ou localement avec `./scripts/build-deb.sh`.
 
 Publier une version : mettre à jour `__version__`, `debian/changelog` et
-`data/montar.metainfo.xml`, puis pousser l'étiquette `v<version>` (`git tag v1.18.0 && git
-push origin v1.18.0`). La CI crée la release avec les nouveautés du changelog et y dépose
+`data/montar.metainfo.xml`, puis pousser l'étiquette `v<version>` (`git tag v1.19.0 && git
+push origin v1.19.0`). La CI crée la release avec les nouveautés du changelog et y dépose
 les paquets .deb et l'installateur Windows.
 
 ## Développement

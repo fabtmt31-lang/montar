@@ -51,6 +51,28 @@ def test_split_and_trim_shift_keys():
     assert keyframes.key_frames(second) == [-15, 5]
 
 
+def test_volume_curve_stays_apart_from_image_keys():
+    tl, clip = _timeline()
+    keyframes.set_volume_points(clip, [[40, 0.5], [0, 1.0]])
+    assert keyframes.volume_points(clip) == [[0, 1.0], [40, 0.5]]
+    assert keyframes.key_frames(clip) == []  # la courbe n'anime pas l'image
+    keyframes.add_keyframe(clip, 10)
+    keyframes.clear_motion(clip)
+    assert keyframes.key_frames(clip) == [] and len(keyframes.volume_points(clip)) == 2
+    second = tl.split(clip.id, 20)  # la coupe ne change pas ce que l'on entend
+    assert keyframes.volume_at(clip, 19) == pytest.approx(0.7625)
+    assert keyframes.volume_at(second, 0) == pytest.approx(0.75)
+
+
+def test_volume_levels_follow_the_drawn_line():
+    levels = dict(keyframes.volume_levels([[0, 1.0], [40, 0.5]], 50))
+    assert levels[0] == 0.0 and levels[40] == levels[49] == pytest.approx(-6.02, abs=0.01)
+    middle = min(levels, key=lambda f: abs(f - 20))  # une droite à l'écran, pas en décibels
+    assert 10 ** (levels[middle] / 20) == pytest.approx(1 - middle / 80, abs=0.01)
+    assert keyframes.volume_levels([], 50) == [] == keyframes.volume_levels([[0, 1.0]], 0)
+    assert dict(keyframes.volume_levels([[0, 0.0]], 50))[0] <= -60
+
+
 def test_keyframes_roundtrip(tmp_path):
     tl, clip = _timeline()
     keyframes.add_keyframe(clip, 5)

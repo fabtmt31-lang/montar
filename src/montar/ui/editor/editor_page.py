@@ -7,13 +7,13 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from PyQt6.QtCore import QEvent, Qt, QTimer, QUrl, pyqtSignal
+from PyQt6.QtCore import QEvent, QSize, Qt, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import QDesktopServices, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QApplication,
-    QButtonGroup,
     QDialog,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QInputDialog,
     QLineEdit,
@@ -37,6 +37,7 @@ from montar.core.project_files import backup
 from montar.core.timecode import frames_to_timecode
 from montar.engine.base import Engine, lut_path, timeline_spec
 from montar.engine.export import ExportSettings
+from montar.engine.looks import has_look, without_look
 from montar.engine.mastering import apply_master
 from montar.i18n import _
 from montar.media import recorder as recorder_module
@@ -55,6 +56,8 @@ from montar.ui.editor.editor_export import ExportActions
 from montar.ui.editor.editor_inserts import InsertActions
 from montar.ui.editor.editor_media import MediaActions
 from montar.ui.editor.editor_recording import RecordingActions
+from montar.ui.editor.editor_steps import StepActions, StepBar
+from montar.ui.editor.finish_panel import FinishPanel
 from montar.ui.editor.graphics_panel import ElementsPanel
 from montar.ui.editor.guidance import TOUR_STEPS, ShortcutsSheet, Toast, Tour
 from montar.ui.editor.importer import MediaImporter
@@ -130,8 +133,27 @@ _RAIL = (
 )
 
 
+class Rail(QFrame):
+    """Panneaux de l'éditeur ; quand la hauteur manque, les icônes restent sans leur nom."""
+
+    buttons: dict[str, QToolButton] = {}
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        return QSize(80, 300)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        full = sum(max(46, b.fontMetrics().height() + 34) + 3 for b in self.buttons.values())
+        style = Qt.ToolButtonStyle.ToolButtonTextUnderIcon if self.height() >= full + 16 \
+            else Qt.ToolButtonStyle.ToolButtonIconOnly
+        for b in self.buttons.values():
+            b.setToolButtonStyle(style)
+            if not b.toolTip():
+                b.setToolTip(b.text())
+
+
 class EditorPage(MediaActions, RecordingActions, InsertActions, ExportActions, CanvasActions,
-                 QWidget):
+                 StepActions, QWidget):
     backRequested = pyqtSignal()
     tourFinished = pyqtSignal()  # visite guidée terminée ou passée
     inspectorPinned = pyqtSignal(bool)  # inspecteur épinglé (colonne) ou escamotable
@@ -162,6 +184,10 @@ class EditorPage(MediaActions, RecordingActions, InsertActions, ExportActions, C
         self.thumbnails: dict[str, str] = {}
         self.waveforms: dict[str, bytes] = {}
 
+        self.step = "edit"  # étape de montage affichée
+        self._heights: dict[str, float] = {}  # part de l'aperçu réglée à la souris
+        self._side_width = SIDE_WIDTH
+        self._auto_folded = False  # volet replié pour faire place aux réglages
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
@@ -182,6 +208,15 @@ class EditorPage(MediaActions, RecordingActions, InsertActions, ExportActions, C
         self.subtitles_panel = SubtitlesPanel(self.controller)
         self.subtitles_panel.playhead = self._playhead
         self.audio_panel = AudioPanel(self.controller)
+        self.audio_panel.peaks_for = self.waveforms.get
+        self.finish_panel = FinishPanel(self.controller)
+        self.finish_panel.exportRequested.connect(lambda: self.open_export())
+        self.finish_panel.finitionRequested.connect(lambda: self.open_finition())
+        self.finish_panel.formatRequested.connect(lambda: self.change_format())
+        self.finish_panel.relinkRequested.connect(lambda: self.relink_first_missing())
+        self.finish_panel.cutTailRequested.connect(
+            lambda: self.timeline.view.cut_sound_tail())
+        self.finish_panel.seekRequested.connect(lambda frame: self.player.seek(frame))
         self.side = QStackedWidget()
         self._side_index = {}
         for key, panel in (("media", self.media_panel), ("audio", self.audio_panel),
@@ -189,7 +224,8 @@ class EditorPage(MediaActions, RecordingActions, InsertActions, ExportActions, C
                            ("elements", self.elements_panel),
                            ("transitions", self.transitions_panel),
                            ("effects", self.effects_panel),
-                           ("subtitles", self.subtitles_panel)):
+                           ("subtitles", self.subtitles_panel),
+                           ("finish", self.finish_panel)):
             self._side_index[key] = self.side.addWidget(panel)
         body.addWidget(self._build_rail())
         # volet, aperçu et inspecteur : largeurs réglables en faisant glisser les séparations
@@ -201,6 +237,7 @@ class EditorPage(MediaActions, RecordingActions, InsertActions, ExportActions, C
         self._engine_factory = engine_factory
         self.player = Player(engine_factory, self)
         self.preview = PreviewPanel(self.player, preview_quality)
+        self.preview.compare_button.toggled.connect(lambda _on: self._schedule_reload())
         center = QWidget()
         column = QVBoxLayout(center)
         column.setContentsMargins(0, 0, 0, 0)
@@ -247,29 +284,14 @@ class EditorPage(MediaActions, RecordingActions, InsertActions, ExportActions, C
         dl = QVBoxLayout(self.drawer)
         dl.setContentsMargins(0, 0, 0, 0)
         dl.setSpacing(0)
-        dhead = QHBoxLayout()
-        dhead.setContentsMargins(12, 6, 6, 0)
-        dhead.addWidget(label(_("Réglages"), "section"), 1)
-        self.pin_button = button("", "ghost", "pin", tooltip=_(
-            "Épingler : garder les réglages ouverts en colonne"))
-        self.pin_button.clicked.connect(lambda: self.set_inspector_pinned(True))
-        close = button("", "ghost", "x", tooltip=_("Fermer les réglages (Tab)"))
-        close.clicked.connect(lambda: self.show_inspector(False))
-        dhead.addWidget(self.pin_button)
-        dhead.addWidget(close)
-        dl.addLayout(dhead)
         self._drawer_layout = dl
         self.drawer.hide()
-        self.unpin_button = button("", "ghost", "pin", tooltip=_(
-            "Désépingler : les réglages s'ouvrent à la demande, l'aperçu s'élargit"))
-        self.unpin_button.setCheckable(True)
-        self.unpin_button.setChecked(True)
+        self.inspector.thumbnail_for = self.thumbnails.get
+        self.pin_button = self.inspector.pin_button
+        self.unpin_button = self.inspector.unpin_button
+        self.pin_button.clicked.connect(lambda: self.set_inspector_pinned(True))
         self.unpin_button.clicked.connect(lambda: self.set_inspector_pinned(False))
-        chead = QHBoxLayout()
-        chead.setContentsMargins(12, 6, 6, 0)
-        chead.addWidget(label(_("Réglages"), "section"), 1)
-        chead.addWidget(self.unpin_button)
-        cl.insertLayout(0, chead)
+        self.inspector.close_button.clicked.connect(lambda: self.show_inspector(False))
         top.installEventFilter(self)
         self.effects_panel.set_modules(self.modules)
         self.effects_panel.addRequested.connect(self.open_apply)
@@ -288,6 +310,12 @@ class EditorPage(MediaActions, RecordingActions, InsertActions, ExportActions, C
         self.timeline.view.empty.importRequested.connect(self.choose_files_for_timeline)
         self.timeline.view.empty.recordRequested.connect(self.open_recorder)
         self.timeline.voiceOverRequested.connect(self._voice_over_clicked)
+        self.timeline.importRequested.connect(self.choose_files_for_timeline)
+        self.timeline.titleRequested.connect(lambda: self.show_side("text"))
+        self.timeline.effectsRequested.connect(lambda: self.show_side("effects"))
+        self.timeline.settingsRequested.connect(self.show_settings)
+        self.settings_button = self.timeline.settings_button
+        self.settings_button.clicked.connect(lambda on: self.show_inspector(on))
         self.timeline.mergeRequested.connect(self.merge_selected)
         self.timeline.maximizeToggled.connect(self.set_timeline_maximized)
         self.timeline.detachToggled.connect(self.set_timeline_detached)
@@ -313,7 +341,8 @@ class EditorPage(MediaActions, RecordingActions, InsertActions, ExportActions, C
         splitter.addWidget(self._detached_hint)
         splitter.setStretchFactor(0, 3)
         splitter.setStretchFactor(1, 2)
-        splitter.setSizes([470, 370])  # (1.15 : la timeline gagne en hauteur)
+        splitter.setSizes([565, 275])
+        splitter.splitterMoved.connect(self._splitter_moved)
         root.addWidget(splitter, 1)
 
         self.importer = MediaImporter(cache, self)
@@ -437,32 +466,35 @@ class EditorPage(MediaActions, RecordingActions, InsertActions, ExportActions, C
     # --- construction -------------------------------------------------------
 
     def _build_header(self) -> QWidget:
+        """En-tête : projet à gauche, étapes de montage au milieu, sortie à droite."""
         header = QFrame()
         header.setObjectName("EditorHeader")
-        header.setFixedHeight(60)
-        layout = QHBoxLayout(header)
-        layout.setContentsMargins(16, 0, 16, 0)
-        layout.setSpacing(8)
+        header.setFixedHeight(56)
+        outer = QGridLayout(header)
+        outer.setContentsMargins(8, 0, 14, 0)
+        outer.setHorizontalSpacing(8)
+        outer.setColumnStretch(0, 1)
+        outer.setColumnStretch(2, 1)
+        self._header_left, self._header_right = QWidget(), QWidget()
+        layout = QHBoxLayout(self._header_left)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
 
-        home = button(_("Projets"), "ghost", "arrow-left", tooltip=_("Retour à l'accueil"))
-        home.setMinimumHeight(40)
+        home = button("", "ghost", "arrow-left", tooltip=_("Retour aux projets"))
+        home.setAccessibleName(_("Projets"))
+        home.setMinimumHeight(36)
         home.clicked.connect(self.backRequested)
         self.home_button = home
         layout.addWidget(home)
-        layout.addSpacing(4)
 
-        titles = QVBoxLayout()
-        titles.setSpacing(0)
         self.title_edit = QLineEdit()
         self.title_edit.setProperty("variant", "title")
-        self.title_edit.setMaximumWidth(320)
+        # jamais pris par défaut : les raccourcis d'une lettre iraient dans le nom du projet
+        self.title_edit.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        self.title_edit.textChanged.connect(self._fit_title)
         self.title_edit.editingFinished.connect(self._rename)
-        self.status_label = label("", "small")
-        self.status_label.setContentsMargins(5, 0, 0, 0)
-        titles.addWidget(self.title_edit)
-        titles.addWidget(self.status_label)
-        layout.addLayout(titles)
-        self.save_pill = label("", "pill")
+        layout.addWidget(self.title_edit)
+        self.save_pill = label("", "small")
         self.save_pill.setToolTip(_("Le projet s'enregistre à chaque modification"))
         layout.addWidget(self.save_pill, 0, Qt.AlignmentFlag.AlignVCenter)
         self.jobs_box = QWidget()
@@ -491,7 +523,13 @@ class EditorPage(MediaActions, RecordingActions, InsertActions, ExportActions, C
         fl.addWidget(self.retry_button)
         self.failed_box.setVisible(False)
         layout.addWidget(self.failed_box)
-        layout.addSpacing(12)
+        outer.addWidget(self._header_left, 0, 0, Qt.AlignmentFlag.AlignLeft)
+        self.step_bar = StepBar()
+        self.step_bar.changed.connect(self.set_step)
+        outer.addWidget(self.step_bar, 0, 1, Qt.AlignmentFlag.AlignCenter)
+        layout = QHBoxLayout(self._header_right)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
         self.undo_button = button("", "ghost", "undo-2")
         self.redo_button = button("", "ghost", "redo-2")
         self.undo_button.clicked.connect(self.controller.undo)
@@ -509,35 +547,34 @@ class EditorPage(MediaActions, RecordingActions, InsertActions, ExportActions, C
         menu.addAction(_("Revoir la visite guidée"), self.start_tour)
         self.project_button.setMenu(menu)
         layout.addWidget(self.project_button)
-        layout.addStretch(1)
-
-        self.settings_button = button(_("Réglages"), "secondary", "sliders-horizontal",
-                                      tooltip=_("Afficher les réglages du clip (Tab ou "
-                                                "double-clic sur un clip)"))
-        self.settings_button.setCheckable(True)
-        self.settings_button.setMinimumHeight(40)
-        self.settings_button.clicked.connect(lambda on: self.show_inspector(on))
-        layout.addWidget(self.settings_button)
+        layout.addSpacing(6)
         self.finition_button = button(_("Finition"), "secondary", "sparkles",
                                       tooltip=_("Étalonnage et mastering de tout le projet"))
-        self.finition_button.setMinimumHeight(40)
+        self.finition_button.setMinimumHeight(38)
         self.finition_button.clicked.connect(self.open_finition)
         layout.addWidget(self.finition_button)
         self.export_button = button(_("Exporter"), "primary", "download",
                                     tooltip=_("Exporter la vidéo (Ctrl+E)"))
-        self.export_button.setMinimumHeight(40)
+        self.export_button.setMinimumHeight(38)
         self.export_button.clicked.connect(self.open_export)
         layout.addWidget(self.export_button)
+        outer.addWidget(self._header_right, 0, 2, Qt.AlignmentFlag.AlignRight)
         return header
 
+    def _fit_title(self, text: str) -> None:
+        """Le champ du nom a la largeur du nom : l'état d'enregistrement le suit."""
+        self.title_edit.ensurePolished()  # police du thème, pas celle par défaut
+        width = self.title_edit.fontMetrics().horizontalAdvance(text) + 30
+        self.title_edit.setFixedWidth(max(60, min(width, 220)))
+        self._fit_header()
+
     def _build_rail(self) -> QWidget:
-        rail = QFrame()
+        rail = Rail()
         rail.setObjectName("Rail")
-        rail.setFixedWidth(84)
+        rail.setFixedWidth(80)
         layout = QVBoxLayout(rail)
-        layout.setContentsMargins(6, 12, 6, 12)
-        layout.setSpacing(4)
-        group = QButtonGroup(rail)
+        layout.setContentsMargins(4, 8, 4, 8)
+        layout.setSpacing(3)
         self.rail_buttons: dict[str, QToolButton] = {}
         for key, text, icon in _RAIL:
             b = QToolButton()
@@ -552,12 +589,12 @@ class EditorPage(MediaActions, RecordingActions, InsertActions, ExportActions, C
                 b.setToolTip(_("Enregistrer l'écran"))
                 b.clicked.connect(self.open_recorder)
             else:
-                b.clicked.connect(lambda _=False, k=key: self.show_side(k))
+                b.clicked.connect(lambda _=False, k=key: self._rail_clicked(k))
             b.setChecked(key == "media")
-            group.addButton(b)
             layout.addWidget(b)
             self.rail_buttons[key] = b
         layout.addStretch()
+        rail.buttons = self.rail_buttons
         return rail
 
     def _install_shortcuts(self) -> None:
@@ -624,19 +661,16 @@ class EditorPage(MediaActions, RecordingActions, InsertActions, ExportActions, C
     def _refresh_header(self) -> None:
         w, h = self.project.canvas_size
         self.title_edit.setText(self.project.name)
-        self.status_label.setText(_("{w}×{h} · {fps} i/s").format(
+        self.title_edit.setToolTip(_("{w}×{h} · {fps} i/s").format(
             w=w, h=h, fps=self.project.fps))
         self._set_pill("saved")
 
     def _set_pill(self, state: str) -> None:
-        """Pastille d'état : enregistré (vert), en cours d'écriture ou modifié (orange)."""
-        text, color = {
-            "saved": (_("● Enregistré"), "#2F7A56"),
-            "saving": (_("● Enregistrement…"), "#D9822B"),
-            "dirty": (_("● Modifié — Ctrl+S"), "#D9822B"),
-        }[state]
-        self.save_pill.setText(text)
-        self.save_pill.setStyleSheet(f"QLabel {{ color: {color}; }}")
+        """État du projet, à côté de son nom : discret quand tout est enregistré."""
+        self.save_pill.setText({"saved": _("Enregistré"), "saving": _("Enregistrement…"),
+                                "dirty": _("Modifié — Ctrl+S")}[state])
+        self.save_pill.setStyleSheet(
+            "" if state == "saved" else "QLabel { color: #C46F17; font-weight: 600; }")
         self.save_pill.setProperty("state", state)
 
     # --- inspecteur escamotable -------------------------------------------------------
@@ -646,7 +680,9 @@ class EditorPage(MediaActions, RecordingActions, InsertActions, ExportActions, C
         if self.inspector_pinned and sizes[2]:
             self.inspector_width = sizes[2]
         self._place_drawer()
-        self.panesResized.emit(sizes[0], self.inspector_width)
+        if sizes[0]:  # (volet replié : sa largeur est gardée pour la prochaine fois)
+            self._side_width = sizes[0]
+        self.panesResized.emit(self._side_width, self.inspector_width)
 
     def set_inspector_pinned(self, pinned: bool, notify: bool = True) -> None:
         """Épinglé : colonne fixe à droite (comme avant la 1.15). Sinon : volet ouvert à
@@ -669,20 +705,34 @@ class EditorPage(MediaActions, RecordingActions, InsertActions, ExportActions, C
             self.inspector_column.hide()
             self.drawer.setVisible(was_open)
         self._place_drawer()
-        self.settings_button.setVisible(not pinned)
+        self.timeline.set_has_drawer(not pinned)
         self.settings_button.setChecked(not pinned and self.drawer.isVisible())
-        self.unpin_button.setChecked(True)
+        self.inspector.set_pinned(pinned)
         if notify:
             self.inspectorPinned.emit(pinned)
 
     def show_inspector(self, on: bool = True) -> None:
         if self.inspector_pinned:
             return
+        self._make_room(on)
         self.drawer.setVisible(on)
         self.settings_button.setChecked(on)
         self._place_drawer()
+        self._update_compare()
         if on:
             self.drawer.raise_()
+
+    def _make_room(self, on: bool) -> None:
+        """Fenêtre étroite : le volet de gauche se replie le temps des réglages."""
+        if on and self.drawer.isHidden() and not self.side.isHidden() and \
+                self._center.width() - self.preview.minimumSizeHint().width() \
+                < INSPECTOR_MIN_WIDTH:
+            self.fold_side(True)
+            self._auto_folded = True
+        elif not on and self._auto_folded:
+            self.fold_side(False)
+            self.show_side(next(k for k, i in self._side_index.items()
+                                if i == self.side.currentIndex()))
 
     def toggle_inspector(self) -> None:
         """Touche Tab : ouvre ou ferme les réglages ; dans un champ de saisie, Tab garde
@@ -696,6 +746,10 @@ class EditorPage(MediaActions, RecordingActions, InsertActions, ExportActions, C
         if self.inspector_pinned:
             return
         self.show_inspector(not self.drawer.isVisible())
+
+    def _update_compare(self) -> None:
+        """« Avant / après » : seulement si le clip choisi a des réglages de couleur."""
+        self.preview.set_comparable(has_look(self.controller.selected_clip()))
 
     def _place_drawer(self) -> None:
         """Volet des réglages à droite ; l'aperçu lui laisse la place (image entière, volume
@@ -736,12 +790,18 @@ class EditorPage(MediaActions, RecordingActions, InsertActions, ExportActions, C
         self._tour.start()
         return self._tour
 
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        self.timeline.view.setFocus()
+
     def _tour_finished(self) -> None:
         self._tour = None
         self.tourFinished.emit()
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
+        self._fit_header()
+        self._share_height()
         if self._tour is not None:
             self._tour.reposition()
 
@@ -901,9 +961,33 @@ class EditorPage(MediaActions, RecordingActions, InsertActions, ExportActions, C
             if key == "filters":
                 self.elements_panel.expand("filters")
             key = "elements"
-        if key in self.rail_buttons:
-            self.rail_buttons[key].setChecked(True)
+        for name, b in self.rail_buttons.items():
+            b.setChecked(name == key)
         self.side.setCurrentIndex(self._side_index[key])
+        self.fold_side(False)
+
+    def _rail_clicked(self, key: str) -> None:
+        """Un second clic sur le panneau ouvert le replie : l'aperçu prend la place."""
+        if self.side.currentIndex() == self._side_index[key] and not self.side.isHidden():
+            self.fold_side(True)
+        else:
+            self.show_side(key)
+
+    def fold_side(self, on: bool) -> None:
+        self._auto_folded = False
+        if on == self.side.isHidden():
+            return
+        sizes = self.panes.sizes()
+        if on:
+            self._side_width = sizes[0]
+            self.side.hide()
+            for b in self.rail_buttons.values():
+                b.setChecked(False)
+        else:
+            self.side.show()
+            self.panes.setSizes([self._side_width, max(200, sizes[0] + sizes[1]
+                                                       - self._side_width), sizes[2]])
+        self._place_drawer()
 
     def _text_image(self, clip, width: int, height: int) -> str:
         return text_image_path(self._cache, clip, width, height)
@@ -916,6 +1000,9 @@ class EditorPage(MediaActions, RecordingActions, InsertActions, ExportActions, C
         spec = timeline_spec(self.project, self._text_image, self.modules.hook,
                              transition_hook=self.modules.transition_hook,
                              text_sequence=self._text_sequence, proxy=self._proxy_for)
+        clip = self.controller.selected_clip()
+        if self.preview.compare_button.isChecked() and clip is not None:
+            spec = without_look(spec, clip.id)
         m = self.project.mastering
         if m.enabled and m.preview:  # finition vue et écoutée dans l'aperçu
             gain = self._master_analysis.gain_db if self._master_analysis else 0.0
@@ -1093,6 +1180,7 @@ class EditorPage(MediaActions, RecordingActions, InsertActions, ExportActions, C
         self.timeline.set_playhead(frame, follow=self.player.playing)
         self._update_preview_selection()
         self.inspector.refresh_playhead()
+        self.audio_panel.show_levels(frame, self.player.playing)
 
     def _playhead(self) -> int:
         return self.timeline.view.playhead
@@ -1131,6 +1219,7 @@ class EditorPage(MediaActions, RecordingActions, InsertActions, ExportActions, C
             self._load_timer.start()
 
     def _on_project_changed(self) -> None:
+        self.preview.compare_button.setChecked(False)  # un réglage montre son effet
         self.mark_dirty()
         if tuple(self.preview.canvas.canvas_size) != self.project.canvas_size:
             self.preview.set_canvas(*self.project.canvas_size)  # format changé
@@ -1161,6 +1250,7 @@ class EditorPage(MediaActions, RecordingActions, InsertActions, ExportActions, C
             self.inspector.show_project(self.project)
 
     def _on_clip_selected(self, clip_id: str | None) -> None:
+        self._update_compare()
         self._update_preview_selection()
         clip = self.controller.selected_clip()
         if clip is None:

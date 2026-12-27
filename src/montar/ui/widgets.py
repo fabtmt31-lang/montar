@@ -48,6 +48,10 @@ class _IconBinder(QObject):
         theme().changed.connect(self.refresh)
         self.refresh()
 
+    def show(self, name: str, role: str, size: int) -> None:
+        self._name, self.role, self._size = name, role, size
+        self.refresh()
+
     @pyqtSlot()
     def refresh(self) -> None:
         color = FIXED_COLORS.get(self.role) or getattr(theme().palette, self.role)
@@ -58,12 +62,16 @@ class _IconBinder(QObject):
         self._button.setIcon(theme().icon(self._name, color, gap / self._size))
 
 
+def _binder(button: QAbstractButton) -> _IconBinder | None:
+    return button.findChild(_IconBinder, options=Qt.FindChildOption.FindDirectChildrenOnly)
+
+
 def set_icon(button: QAbstractButton, name: str, role: str = "ink", size: int = 20) -> None:
-    old = button.findChild(_IconBinder)
-    if old is not None:
-        old.deleteLater()
-        old.setParent(None)
-    _IconBinder(button, name, role, size)
+    binder = _binder(button)
+    if binder is None:
+        _IconBinder(button, name, role, size)
+    else:
+        binder.show(name, role, size)
 
 
 class Button(QPushButton):
@@ -73,7 +81,7 @@ class Button(QPushButton):
         had = bool(self.text())
         super().setText(text)
         if had != bool(text):
-            binder = self.findChild(_IconBinder)
+            binder = _binder(self)
             if binder is not None:
                 binder.refresh()
 

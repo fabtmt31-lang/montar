@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Enregistreur d'écran (F-MED-06)."""
 import dataclasses
+import os
 import shutil
 import subprocess
 import time
@@ -64,7 +65,7 @@ def xvfb():
                              text=True).stdout
     if "x11grab" not in devices:
         pytest.skip("ffmpeg sans x11grab")
-    display = ":97"
+    display = f":{100 + os.getpid() % 800}"  # un écran par série de tests en parallèle
     proc = subprocess.Popen(["Xvfb", display, "-screen", "0", "640x360x24"],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(1.0)

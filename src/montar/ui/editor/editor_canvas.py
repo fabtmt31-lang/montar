@@ -191,6 +191,7 @@ class CanvasActions:
     def _on_live_change(self) -> None:
         """Glisser dans l'aperçu : seules les valeurs de l'inspecteur et le cadre suivent ;
         panneaux, timeline et aperçu sont remis à jour au lâcher."""
+        self.preview.compare_button.setChecked(False)
         self.mark_dirty()
         self.inspector.refresh_values()
         self._update_preview_selection()

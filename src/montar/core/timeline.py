@@ -489,7 +489,7 @@ class Timeline:
         for piece in self._range_pieces(screens, start, end):
             left, right = self.neighbour(piece.id, "left"), self.neighbour(piece.id, "right")
             full = type(piece.transform)()
-            piece.keyframes = zoom_keys(
+            piece.keyframes |= zoom_keys(
                 piece.transform, full, piece.duration, fade,
                 enter=left is not None and left.group == piece.group,
                 leave=right is not None and right.group == piece.group)
@@ -514,7 +514,7 @@ class Timeline:
             left, right = self.neighbour(piece.id, "left"), self.neighbour(piece.id, "right")
             small = small_transform(canvas, size, piece.transform)
             full = full_transform(canvas, size)
-            piece.keyframes = zoom_keys(
+            piece.keyframes |= zoom_keys(
                 small, full, piece.duration, max(1, round(FADE_SECONDS * self.fps)),
                 enter=left is not None and left.group == piece.group,
                 leave=right is not None and right.group == piece.group)
@@ -1001,6 +1001,7 @@ class Timeline:
             audio.track_id = track.id
         audio.start = self.free_start(track.id, clip.start, clip.duration)
         clip.volume = 0.0
+        keyframes.set_volume_points(audio, clip.keyframes.pop(keyframes.VOLUME, []))
         self.project.clips.append(audio)
         return audio
 

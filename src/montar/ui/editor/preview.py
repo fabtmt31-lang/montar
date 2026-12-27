@@ -372,14 +372,15 @@ class PreviewCanvas(QWidget):
         path = QPainterPath()
         path.addRoundedRect(rect, 6, 6)
         painter.setClipPath(path)
-        painter.fillRect(rect, QColor("#0B120E") if self._image is not None else QColor(p.mint))
+        painter.fillRect(rect, QColor("#0B120E") if self._image is not None
+                         else QColor(p.surface))
         drag = self._drag
         shown = drag.background if drag is not None and drag.background is not None \
             else self._image
         if shown is not None:
             painter.drawImage(rect, shown)
         elif self._message:
-            painter.setPen(QColor(p.forest))
+            painter.setPen(QColor(p.text_muted))
             painter.drawText(rect.adjusted(20, 20, -20, -20),
                              Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap,
                              self._message)
@@ -619,40 +620,14 @@ class PreviewPanel(QFrame):
         self.quality = quality
         self.fullscreen: FullscreenPreview | None = None
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 14, 20, 16)
-        layout.setSpacing(10)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
 
-        head = QHBoxLayout()
-        head.addWidget(label(_("Aperçu"), "muted"))
-        head.addStretch()
-        self.safe_button = button("", "ghost", "layout-grid",
-                                  tooltip=_("Zone de sécurité (cadres des titres)"))
-        self.safe_button.setCheckable(True)
-        self.safe_button.setProperty("variant", "toggle")
-        self.safe_button.toggled.connect(self._toggle_safe_zone)
-        head.addWidget(self.safe_button)
-        self.zoom_button = button("", "secondary")
-        self.zoom_button.setStyleSheet("padding: 5px 10px; font-weight: 500;")
-        self.zoom_button.setToolTip(_("Zoom de l'aperçu (la molette ou le bouton du milieu "
-                                      "font défiler l'image agrandie)"))
-        menu = QMenu(self.zoom_button)
-        for zoom, text in ZOOMS:
-            menu.addAction(_(text), lambda z=zoom: self.set_zoom(z))
-        self.zoom_button.setMenu(menu)
-        head.addWidget(self.zoom_button)
-        self.quality_button = button("", "secondary")
-        self.quality_button.setStyleSheet("padding: 5px 10px; font-weight: 500;")
-        menu = QMenu(self.quality_button)
-        for key, text in QUALITY_LABELS.items():
-            menu.addAction(_(text), lambda k=key: self.set_quality(k))
-        self.quality_button.setMenu(menu)
-        head.addWidget(self.quality_button)
-        layout.addLayout(head)
-
-        frame = QFrame()
-        frame.setObjectName("PreviewFrame")
-        fl = QHBoxLayout(frame)
-        fl.setContentsMargins(16, 16, 10, 16)
+        # l'image d'abord : une scène grise neutre, sans cadre ni titre
+        stage = QFrame()
+        stage.setObjectName("PreviewStage")
+        fl = QHBoxLayout(stage)
+        fl.setContentsMargins(16, 14, 8, 14)
         fl.setSpacing(8)
         self.canvas = PreviewCanvas()
         self.canvas.set_message(_(EMPTY_MESSAGE))
@@ -660,22 +635,50 @@ class PreviewPanel(QFrame):
         self.meter = VuMeter()
         fl.addWidget(self.meter)
         player.levels.connect(self.meter.set_levels)
-        layout.addWidget(frame, 1)
+        layout.addWidget(stage, 1)
 
-        transport = QGridLayout()
+        self.safe_button = button("", "ghost", "layout-grid",
+                                  tooltip=_("Zone de sécurité (cadres des titres)"))
+        self.safe_button.setCheckable(True)
+        self.safe_button.setProperty("variant", "toggle")
+        self.safe_button.toggled.connect(self._toggle_safe_zone)
+        self.zoom_button = button("", "quiet")
+        self.zoom_button.setToolTip(_("Zoom de l'aperçu (la molette ou le bouton du milieu "
+                                      "font défiler l'image agrandie)"))
+        menu = QMenu(self.zoom_button)
+        for zoom, text in ZOOMS:
+            menu.addAction(_(text), lambda z=zoom: self.set_zoom(z))
+        menu.addSeparator()
+        quality_menu = menu.addMenu(_("Qualité de l'aperçu"))
+        for key, text in QUALITY_LABELS.items():
+            quality_menu.addAction(_(text), lambda k=key: self.set_quality(k))
+        self.zoom_button.setMenu(menu)
+        self.quality_button = button("", "quiet")
+        self.quality_button.setToolTip(_("Qualité de l'aperçu"))
+        self.quality_button.setMenu(quality_menu)
+        self.compare_button = button(_("Avant / après"), "toggle", "columns-2", tooltip=_(
+            "Voir le clip sans ses réglages de couleur"))
+        self.compare_button.setCheckable(True)
+        self.compare_button.hide()
+
+        bar = QFrame()
+        bar.setObjectName("TransportBar")
+        transport = QGridLayout(bar)
+        transport.setContentsMargins(14, 4, 10, 4)
+        transport.setHorizontalSpacing(8)
         transport.setColumnStretch(0, 1)
         transport.setColumnStretch(2, 1)
         left = QHBoxLayout()
         self.timecode = label("00:00:00:00", "mono")
         self.timecode.setStyleSheet("font-size: 15px; font-weight: 500;")
-        self.duration = label("/  00:00:00:00", "mono")
+        self.duration = label("/ 00:00:00:00", "mono")
         self.duration.setProperty("role", "mono")
         self.duration.setStyleSheet("font-size: 14px;")
         self.speed_label = label("", "mono")
         self.speed_label.setStyleSheet("font-size: 13px; font-weight: 700;")
         self.speed_label.hide()
         left.addWidget(self.timecode)
-        left.addSpacing(8)
+        left.addSpacing(4)
         left.addWidget(self.duration)
         left.addSpacing(10)
         left.addWidget(self.speed_label)
@@ -720,10 +723,13 @@ class PreviewPanel(QFrame):
         self.fullscreen_button = button("", "ghost", "maximize",
                                         tooltip=_("Plein écran (F)"))
         self.fullscreen_button.clicked.connect(self.toggle_fullscreen)
+        for b in (self.compare_button, self.safe_button, self.zoom_button,
+                  self.quality_button):
+            right.addWidget(b)
         right.addWidget(self.volume_button)
         right.addWidget(self.fullscreen_button)
         transport.addLayout(right, 0, 2)
-        layout.addLayout(transport)
+        layout.addWidget(bar)
         self._set_controls_enabled(False)
 
         self._fps = 25.0
@@ -745,6 +751,30 @@ class PreviewPanel(QFrame):
         self.shortcut_overrides: dict[str, str] = {}
         self._shortcuts: list[QShortcut] = []
         self.apply_shortcuts({})
+
+    def set_step(self, step: str) -> None:
+        """Étape de montage : le vu-mètre s'élargit, gradué, quand on règle le son."""
+        self.meter.set_large(step == "sound")
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        return QSize(420, 260)  # les textes de la barre s'effacent quand la place manque
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._fit_bar()
+
+    def _fit_bar(self) -> None:
+        width = self.width()
+        self.quality_button.setVisible(width >= 860)
+        self.safe_button.setVisible(width >= 620)
+        self.duration.setVisible(width >= 560)
+        self.compare_button.setText(_("Avant / après") if width >= 760 else "")
+
+    def set_comparable(self, on: bool) -> None:
+        """« Avant / après » : proposé quand le clip choisi a des réglages de couleur."""
+        self.compare_button.setVisible(on)
+        if not on:
+            self.compare_button.setChecked(False)
 
     def transport_actions(self) -> dict:
         return {
@@ -790,7 +820,7 @@ class PreviewPanel(QFrame):
 
     def set_quality(self, key: str) -> None:
         self.quality = key
-        self.quality_button.setText(_("Qualité : {q}").format(q=_(QUALITY_LABELS[key]).lower()))
+        self.quality_button.setText(_("Qualité {q}").format(q=_(QUALITY_LABELS[key]).lower()))
         self._push_render_size()
 
     def _toggle_safe_zone(self, on: bool) -> None:
@@ -875,7 +905,7 @@ class PreviewPanel(QFrame):
 
     def _on_loaded(self, length: int, fps: float) -> None:
         self._fps = fps
-        self.duration.setText("/  " + frames_to_timecode(length, fps))
+        self.duration.setText("/ " + frames_to_timecode(length, fps))
         self._set_controls_enabled(length > 0)
         if length == 0:
             self.canvas.set_message(_(EMPTY_MESSAGE))

@@ -106,9 +106,35 @@ def test_stalled_export_is_restarted_then_reported(tmp_path, monkeypatch, failur
 
     monkeypatch.setattr(mlt_engine.mlt, "Consumer", Consumer)
     monkeypatch.setattr(mlt_engine.MltExport, "STALL_START", 3)  # Windows : sans /proc
+    monkeypatch.setattr(mlt_engine.MltExport, "FALSE_STARTS", 3)
     job.start()
     assert job.wait(60)
     if failures == 1:
         assert job.error == "" and target.stat().st_size > 10_000 and len(count) == 2
     else:
         assert "bloqué" in job.error and len(count) == job.ATTEMPTS and not target.exists()
+
+
+def test_false_start_is_never_taken_for_a_finished_export(tmp_path, monkeypatch):
+    """Machine chargée : MLT s'arrête avant la première image et se dit terminé."""
+    job, target = _wav_job(tmp_path)
+    from montar.engine import mlt_engine
+
+    real, count = mlt_engine.mlt.Consumer, []
+
+    class Consumer(real):
+        def __init__(self, profile, name, output):
+            super().__init__(profile, name, output)
+            self.output, self.dead = output, len(count) < 4  # plus d'essais qu'un blocage
+            count.append(output)
+
+        def start(self):
+            if not self.dead:
+                return super().start()
+            Path(self.output).write_bytes(b"RIFF")  # en-tête seul : fichier illisible
+            return 0
+
+    monkeypatch.setattr(mlt_engine.mlt, "Consumer", Consumer)
+    job.start()
+    assert job.wait(60)
+    assert job.error == "" and len(count) == 5 and target.stat().st_size > 10_000

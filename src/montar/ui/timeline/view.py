@@ -50,11 +50,15 @@ from montar.ui.theme import theme
 from montar.ui.theme.icons import pixmap as icon_pixmap
 from montar.ui.theme.manager import ui_font
 from montar.ui.theme.tokens import FONT_MONO
+from montar.ui.timeline.volume_curve import VolumeCurve
 from montar.ui.widgets import button, label
 
 HEADER_W = 176
-RULER_H = 30
-ROW_H = {"video": 56, "audio": 46}
+RULER_H = 28
+# hauteur des pistes selon l'étape de montage : le son a besoin de voir ses formes d'onde
+ROW_H = {"edit": {"video": 64, "audio": 48, "text": 34},
+         "sound": {"video": 46, "audio": 84, "text": 30}}
+BAND_H = 18  # bandeau du nom au-dessus des vignettes
 EDGE_PX = 6  # zone de saisie des bords d'un clip
 SNAP_PX = 8
 INSERT_PX = 6  # près de la limite entre deux pistes : insertion d'une nouvelle piste
@@ -148,7 +152,7 @@ class EmptyTimeline(QWidget):
         painter.end()
 
 
-class TimelineView(QAbstractScrollArea):
+class TimelineView(VolumeCurve, QAbstractScrollArea):
     seekRequested = pyqtSignal(int)
     zoomChanged = pyqtSignal(float)
     rangeChanged = pyqtSignal()
@@ -167,6 +171,7 @@ class TimelineView(QAbstractScrollArea):
         self._peak_max: dict[tuple[str, int], int] = {}  # forme d'onde → crête maximale
         self._rows: list[_Row] | None = None  # pistes, calculées une fois par dessin
         self.pps = 40.0
+        self.step = "edit"  # étape de montage : hauteur des pistes
         self.playhead = 0
         self.snap = True
         self._drag: _Drag | None = None
@@ -184,9 +189,10 @@ class TimelineView(QAbstractScrollArea):
         # Fourni par la page de montage (modules) : badges d'un clip
         self.badge_provider: Callable[[Clip], list[str]] = lambda clip: []
         self._hover_header: tuple[str, str] | None = None
+        self._hover_row: str | None = None  # piste dont l'en-tête est survolé
         self.setAcceptDrops(True)
         self.viewport().setMouseTracking(True)
-        self.setMinimumHeight(RULER_H + 2 * ROW_H["audio"] + 20)
+        self.setMinimumHeight(RULER_H + 2 * ROW_H["edit"]["audio"] + 20)
         self.setFrameShape(QAbstractScrollArea.Shape.NoFrame)
         self.horizontalScrollBar().setSingleStep(20)
         self.verticalScrollBar().setSingleStep(20)
@@ -218,7 +224,7 @@ class TimelineView(QAbstractScrollArea):
         labels = self.controller.timeline.track_labels()
         rows, top = [], RULER_H
         for t in self.controller.project.tracks:
-            h = ROW_H.get(t.kind, 48)
+            h = ROW_H.get(self.step, ROW_H["edit"]).get(t.kind, 48)
             rows.append(_Row(t, labels.get(t.id, ""), top, h))
             top += h
         return rows
@@ -267,6 +273,12 @@ class TimelineView(QAbstractScrollArea):
             self.empty.set_has_media(bool(project.visible_media()))
             self.empty.setGeometry(HEADER_W, RULER_H, max(0, self.viewport().width() - HEADER_W),
                                    max(0, self.viewport().height() - RULER_H))
+
+    def set_step(self, step: str) -> None:
+        """Étape de montage : le son agrandit les pistes audio."""
+        if step != self.step:
+            self.step = step
+            self.refresh()
 
     def _update_scrollbars(self) -> None:
         h = self.horizontalScrollBar()
@@ -580,7 +592,7 @@ class TimelineView(QAbstractScrollArea):
         fm = QFontMetrics(f)
         badges = self._badges(clip, media)
         right = min(rect.right(), self.viewport().width())
-        available = int(right - text_x - 8 - 30 * len(badges))
+        available = int(right - text_x - 8 - (0 if pictures else 30 * len(badges)))
         if clip.is_text:
             name = clip.text.content.replace("\n", " ") or _("Texte")
             painter.drawPixmap(int(text_x), int(rect.center().y() - 8),
@@ -591,23 +603,18 @@ class TimelineView(QAbstractScrollArea):
             name = media.name if media is not None else ""
         if available > 20:
             name = fm.elidedText(name, Qt.TextElideMode.ElideRight, available)
-            if pictures:  # étiquette sombre par-dessus les vignettes, à gauche des badges
-                box = QRectF(text_x - 5, rect.top() + 5, fm.horizontalAdvance(name) + 10, 17)
-                painter.setPen(Qt.PenStyle.NoPen)
-                painter.setBrush(QColor(23, 38, 30, 190))
-                painter.drawRoundedRect(box, 5, 5)
-                painter.setPen(QColor("#FFFFFF"))
-                painter.drawText(box, Qt.AlignmentFlag.AlignCenter, name)
-            else:
-                top_label = on_audio_track or (media is not None and media.kind == "audio")
-                ty = rect.top() + (14 if top_label else rect.height() / 2 + 4)
-                painter.drawText(int(text_x), int(ty), name)
+            top_label = pictures or on_audio_track or (media is not None
+                                                       and media.kind == "audio")
+            ty = rect.top() + (13 if top_label else rect.height() / 2 + 4)
+            painter.drawText(int(text_x), int(ty), name)
         # badges à droite de la partie visible du clip (un long clip déborde de l'écran)
         x = min(rect.right(), self.viewport().width()) - 6
         for badge in badges:
-            x = self._paint_badge(painter, badge, x, rect.top() + 5)
+            x = self._paint_badge(painter, badge, x,
+                                  rect.top() + (BAND_H + 3 if pictures else 5))
         self._paint_fades(painter, clip, rect)
         self._paint_keys(painter, clip, rect)
+        self.paint_curve(painter, clip, rect)
         if media is not None and not media.exists:
             icon = icon_pixmap("triangle-alert", "#B4452F", 16)
             painter.drawPixmap(int(rect.left()) + 6, int(rect.top()) + 4, icon)
@@ -822,15 +829,16 @@ class TimelineView(QAbstractScrollArea):
         return self._thumb_cache[key]
 
     def _paint_thumbnails(self, painter: QPainter, media: MediaItem, rect: QRectF) -> None:
-        """Deux vignettes au début du clip (comme la maquette)."""
+        """Vignettes sur toute la longueur du clip, sous le bandeau du nom."""
+        rect = rect.adjusted(0, BAND_H, 0, 0)
         pm = self._thumbnail(media, int(rect.height()))
-        if pm is None:
+        if pm is None or rect.height() < 8:
             return
-        tw = pm.width() / 2
-        x = rect.left()
-        for _i in range(2):
-            if x + 8 > rect.right():
-                break
+        tw = max(4.0, pm.width() / 2)
+        # seules les vignettes visibles d'un long clip sont dessinées
+        x = rect.left() + max(0, int((HEADER_W - rect.left()) // tw)) * tw
+        right = min(rect.right(), self.viewport().width())
+        while x < right:
             painter.drawPixmap(QRectF(x, rect.top(), tw, rect.height()), pm, QRectF(pm.rect()))
             x += tw
 
@@ -845,8 +853,11 @@ class TimelineView(QAbstractScrollArea):
         painter.setPen(QPen(color, 1))
         if media.kind == "audio" or full:
             mid, amp = rect.center().y() + 5, rect.height() / 2 - 8
-        else:  # bande sous les vignettes
+        else:  # bande sous les vignettes, sur un fond qui la détache de l'image
             mid, amp = rect.bottom() - 8, 6
+            band = QColor(p.mint)
+            band.setAlpha(205)
+            painter.fillRect(QRectF(rect.left(), rect.bottom() - 15, rect.width(), 15), band)
         visible_left = max(rect.left(), HEADER_W)
         visible_right = min(rect.right(), self.viewport().width())
         key = (media.path, len(peaks))
@@ -951,35 +962,39 @@ class TimelineView(QAbstractScrollArea):
         for row in rows:
             r = self._row_rect(row)
             painter.fillRect(QRect(0, r.bottom(), HEADER_W, 1), QColor(p.border))
-            painter.drawPixmap(0, int(r.center().y()) - 6,
-                               icon_pixmap("grip-vertical", p.text_muted, 12))
-            badge = QRectF(12, r.center().y() - 11, 28, 22)
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(p.mist))
-            painter.drawRoundedRect(badge, 6, 6)
+            hovered = self._hover_row == row.track.id
+            if hovered:  # poignée : l'ordre des pistes se change en glissant l'en-tête
+                painter.drawPixmap(1, int(r.center().y()) - 6,
+                                   icon_pixmap("grip-vertical", p.text_muted, 12))
             f = ui_font()
-            f.setPixelSize(11)
-            f.setWeight(QFont.Weight.Bold)
-            painter.setFont(f)
-            painter.setPen(QColor(p.forest))
-            painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, row.label)
             f.setPixelSize(13)
             f.setWeight(QFont.Weight.DemiBold)
             painter.setFont(f)
             painter.setPen(QColor(p.ink))
             buttons = self._header_buttons(row)
-            room = min(rect.left() for _k, rect in buttons) - 50
-            left = 48
+            shown = [(key, rect) for key, rect in buttons
+                     if key != "lock" or hovered or row.track.locked]
+            left = 14
+            room = min((rect.left() for _k, rect in shown), default=HEADER_W) - left - 6
             if row.track.voice:  # piste de voix : micro devant le nom
                 painter.drawPixmap(left, int(r.center().y()) - 7,
                                    icon_pixmap("mic", p.forest, 14))
-                left += 18
-                room -= 18
-            name = QFontMetrics(f).elidedText(_(row.track.name), Qt.TextElideMode.ElideRight,
-                                              room)
+                left += 19
+                room -= 19
+            small = ui_font()  # repère de piste (V1, A2…) après le nom
+            small.setPixelSize(11)
+            code = QFontMetrics(small).horizontalAdvance(row.label)
+            metrics = QFontMetrics(f)
+            name = metrics.elidedText(_(row.track.name), Qt.TextElideMode.ElideRight,
+                                      room - code - 6)
             painter.drawText(QRect(left, r.top(), room, r.height()),
                              Qt.AlignmentFlag.AlignVCenter, name)
-            for key, rect in buttons:
+            painter.setFont(small)
+            painter.setPen(QColor(p.text_muted))
+            painter.drawText(QRect(left + metrics.horizontalAdvance(name) + 6, r.top() + 1,
+                                   code + 4, r.height()), Qt.AlignmentFlag.AlignVCenter,
+                             row.label)
+            for key, rect in shown:
                 off = {"mute": row.track.muted, "hide": row.track.hidden,
                        "lock": row.track.locked}[key]
                 icon = {"mute": ("volume-x", "volume-2"), "hide": ("eye-off", "eye"),
@@ -1115,6 +1130,8 @@ class TimelineView(QAbstractScrollArea):
             self.controller.select_transition(transition.id)
             self.viewport().update()
             return
+        if self.curve_press(pos):
+            return
         hit = self.hit_test(pos)
         ctrl = bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)
         if hit is None:
@@ -1178,6 +1195,8 @@ class TimelineView(QAbstractScrollArea):
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         pos = event.position().toPoint()
+        if self.curve_move(pos):
+            return
         d = self._drag
         if d is None:
             self._update_hover(pos)
@@ -1261,6 +1280,8 @@ class TimelineView(QAbstractScrollArea):
         self.viewport().update()
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        if self.curve_release():
+            return
         d, self._drag = self._drag, None
         self.viewport().unsetCursor()
         if d is not None and d.mode == "marker":
@@ -1401,6 +1422,8 @@ class TimelineView(QAbstractScrollArea):
             self._drag = None
             self.rename_marker(marker.id)
             return
+        if self.curve_remove(pos):
+            return
         hit = self.hit_test(pos)
         if hit is not None:
             self._drag = None
@@ -1421,10 +1444,16 @@ class TimelineView(QAbstractScrollArea):
             QToolTip.showText(self.viewport().mapToGlobal(pos), marker.name or _("Marqueur"),
                               self.viewport())
             return
+        if self.curve_hit(pos) is not None:
+            QToolTip.hideText()
+            self.viewport().setCursor(Qt.CursorShape.PointingHandCursor)
+            return
         header = self._header_hit(pos)
         hover = (header[0].id, header[1]) if header else None
-        if hover != self._hover_header:
-            self._hover_header = hover
+        row = self.row_at(pos.y()) if pos.x() < HEADER_W and pos.y() >= RULER_H else None
+        hover_row = row.track.id if row is not None else None
+        if hover != self._hover_header or hover_row != self._hover_row:
+            self._hover_header, self._hover_row = hover, hover_row
             self.viewport().update()
         hit = self.hit_test(pos) if pos.x() >= HEADER_W and pos.y() >= RULER_H else None
         if pos.x() < HEADER_W and header is None and pos.y() >= RULER_H \
@@ -1447,6 +1476,12 @@ class TimelineView(QAbstractScrollArea):
             self._hover_clip = hit[0].id
             QToolTip.showText(self.viewport().mapToGlobal(pos), self.clip_tooltip(hit[0]),
                               self.viewport())
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        if self._hover_row is not None:
+            self._hover_header = self._hover_row = None
+            self.viewport().update()
+        super().leaveEvent(event)
 
     def _toggle_track(self, track: Track, key: str) -> None:
         track_id = track.id
@@ -1482,6 +1517,8 @@ class TimelineView(QAbstractScrollArea):
 
     def contextMenuEvent(self, event: QContextMenuEvent) -> None:  # noqa: N802
         pos = event.pos()
+        if self.curve_remove(pos):
+            return
         menu = QMenu(self)
         if pos.y() < RULER_H and pos.x() >= HEADER_W:
             marker = self.marker_at(pos)
@@ -1539,49 +1576,57 @@ class TimelineView(QAbstractScrollArea):
                 if not menu.isEmpty():
                     menu.exec(event.globalPos())
                 return
-            clip_id = hit[0].id
-            if not self.controller.is_selected(clip_id):
-                self.controller.select(clip_id)
-            menu.addAction(_("Couper à la tête de lecture"), lambda: self.controller.edit(
-                _("Couper"), lambda t: t.split_at(self.playhead, clip_id)))
-            linked = [c.id for c in self.controller.timeline.group_of(hit[0])]
-            menu.addAction(_("Dupliquer"), lambda: self.controller.edit(
-                _("Dupliquer"), lambda t: t.duplicate_many(linked)))
-            self._clipboard_actions(menu, self.x_to_frame(pos.x()), hit[0])
-            found = self.valid_range()
-            if found is not None and found[0].id == clip_id:
-                menu.addAction(_("Isoler la sélection (couper aux deux bornes)"),
-                               self.isolate_range)
-                menu.addAction(_("Effacer la sélection"), self.clear_range)
-            timeline = self.controller.timeline
-            right = timeline.neighbour(clip_id, "right")
-            if right is not None and timeline.transition_after(clip_id) is None:
-                right_id = right.id
-                menu.addAction(_("Ajouter un fondu enchaîné avec le clip suivant"),
-                               lambda: self.controller.edit(
-                                   _("Ajouter une transition"),
-                                   lambda t: t.add_transition(clip_id, right_id, "dissolve")))
-            media = self.controller.project.find_media(hit[0].media_id)
-            if (media is not None and media.kind == "video" and media.has_audio
-                    and timeline.track(hit[0].track_id).kind == "video" and hit[0].volume > 0):
-                menu.addAction(_("Détacher l'audio"), lambda: self.controller.edit(
-                    _("Détacher l'audio"), lambda t: t.detach_audio(clip_id)))
-            if any(c.id == clip_id for c in timeline.sound_tail()[1]):
-                menu.addAction(_("Couper à la fin de la vidéo"), self.cut_sound_tail)
-            self._webcam_actions(menu, hit[0], found)
-            menu.addSeparator()
-            on_range = found is not None and found[0].id == clip_id
-            apply = menu.addAction(
-                _("Appliquer un effet ou un module sur la plage…") if on_range
-                else _("Appliquer un effet ou un module…"),
-                lambda: self.applyRequested.emit(clip_id))
-            set_icon_action(apply, "sparkles")
-            menu.addSeparator()
-            menu.addAction(_("Supprimer"), lambda: self.controller.edit(
-                _("Supprimer"), lambda t: t.delete_many(linked)))
-            menu.addAction(_("Supprimer et refermer l'espace"), lambda: self.controller.edit(
-                _("Supprimer et refermer l'espace"), lambda t: t.delete_many(linked, ripple=True)))
+            if not self.controller.is_selected(hit[0].id):
+                self.controller.select(hit[0].id)
+            self.fill_clip_menu(menu, hit[0], self.x_to_frame(pos.x()))
         menu.exec(event.globalPos())
+
+    def fill_clip_menu(self, menu: QMenu, clip: Clip, frame: int) -> None:
+        """Actions sur un clip : clic droit, et « … » de la barre d'outils."""
+        clip_id = clip.id
+        menu.addAction(_("Couper à la tête de lecture"), lambda: self.controller.edit(
+            _("Couper"), lambda t: t.split_at(self.playhead, clip_id)))
+        if keyframes.volume_points(clip):
+            menu.addAction(_("Effacer la courbe de volume"), lambda: self.controller.edit(
+                _("Effacer la courbe de volume"),
+                lambda t: keyframes.set_volume_points(t.clip(clip_id), [])))
+        linked = [c.id for c in self.controller.timeline.group_of(clip)]
+        menu.addAction(_("Dupliquer"), lambda: self.controller.edit(
+            _("Dupliquer"), lambda t: t.duplicate_many(linked)))
+        self._clipboard_actions(menu, frame, clip)
+        found = self.valid_range()
+        if found is not None and found[0].id == clip_id:
+            menu.addAction(_("Isoler la sélection (couper aux deux bornes)"),
+                           self.isolate_range)
+            menu.addAction(_("Effacer la sélection"), self.clear_range)
+        timeline = self.controller.timeline
+        right = timeline.neighbour(clip_id, "right")
+        if right is not None and timeline.transition_after(clip_id) is None:
+            right_id = right.id
+            menu.addAction(_("Ajouter un fondu enchaîné avec le clip suivant"),
+                           lambda: self.controller.edit(
+                               _("Ajouter une transition"),
+                               lambda t: t.add_transition(clip_id, right_id, "dissolve")))
+        media = self.controller.project.find_media(clip.media_id)
+        if (media is not None and media.kind == "video" and media.has_audio
+                and timeline.track(clip.track_id).kind == "video" and clip.volume > 0):
+            menu.addAction(_("Détacher l'audio"), lambda: self.controller.edit(
+                _("Détacher l'audio"), lambda t: t.detach_audio(clip_id)))
+        if any(c.id == clip_id for c in timeline.sound_tail()[1]):
+            menu.addAction(_("Couper à la fin de la vidéo"), self.cut_sound_tail)
+        self._webcam_actions(menu, clip, found)
+        menu.addSeparator()
+        on_range = found is not None and found[0].id == clip_id
+        apply = menu.addAction(
+            _("Appliquer un effet ou un module sur la plage…") if on_range
+            else _("Appliquer un effet ou un module…"),
+            lambda: self.applyRequested.emit(clip_id))
+        set_icon_action(apply, "sparkles")
+        menu.addSeparator()
+        menu.addAction(_("Supprimer"), lambda: self.controller.edit(
+            _("Supprimer"), lambda t: t.delete_many(linked)))
+        menu.addAction(_("Supprimer et refermer l'espace"), lambda: self.controller.edit(
+            _("Supprimer et refermer l'espace"), lambda t: t.delete_many(linked, ripple=True)))
 
     def _webcam_actions(self, menu: QMenu, clip: Clip, found) -> None:
         """Enregistrement avec webcam : la retirer ou la passer en plein écran sur la plage

@@ -16,6 +16,7 @@ import time
 import zlib
 from math import gcd
 
+from montar.core.keyframes import ANIMATABLE, VOLUME, volume_levels
 from montar.engine.base import (
     AudioOutput,
     Canvas,
@@ -570,7 +571,8 @@ class _TimelineGraph:
                 self._attach(producer, name, props)
         motions = [props for name, props in clip.extra_filters if name == MOTION] \
             if clip.kind in ("video", "image") else []
-        keys = dict(clip.keyframes) if clip.kind in ("video", "image") else {}
+        keys = {name: points for name, points in clip.keyframes if name in ANIMATABLE} \
+            if clip.kind in ("video", "image") else {}
         animated = clip.kind == "text" and bool(
             {clip.animation_in, clip.animation_out} & TEXT_MOTIONS)
         if keys:  # images clés : cadre, opacité et rotation animés
@@ -698,6 +700,9 @@ class _TimelineGraph:
         if clip.volume <= 0.001:
             self._attach(producer, "volume", {"gain": 0})
             return
+        curve = volume_levels(dict(clip.keyframes).get(VOLUME), clip.duration)
+        if curve:  # courbe de volume, en plus du volume et des fondus
+            self._attach(producer, "volume", {"level": _anim(curve)}, span)
         base = 20 * math.log10(clip.volume)
         points = _fade_points(clip.duration, clip.fade_in, clip.fade_out, -60.0, base)
         if points is not None:
@@ -903,8 +908,9 @@ class MltAudioOutput(AudioOutput):
 
 
 class ExportStalled(Exception):
-    def __init__(self, reason: str, stopped: bool) -> None:
+    def __init__(self, reason: str, stopped: bool, at_start: bool = False) -> None:
         super().__init__(reason)
+        self.at_start = at_start  # arrêté avant la première image
         self.stopped = stopped  # le rendu a pu être arrêté : on peut recommencer
 
 
@@ -930,6 +936,7 @@ class MltExport(ExportJob):
     POLL = 0.2
     STALL_START, STALL = 60, 180  # secondes sans avancer (avant la 1re image, ensuite)
     ATTEMPTS = 3
+    FALSE_STARTS = 8  # essais quand l'encodage s'arrête dès le départ (machine chargée)
 
     def __init__(self, spec: TimelineSpec, settings) -> None:
         self.spec, self.settings = spec, settings
@@ -939,6 +946,7 @@ class MltExport(ExportJob):
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._consumer = None
+        self._hardware = False  # encodeur de la carte graphique : un seul essai
 
     def start(self) -> None:
         self._thread = threading.Thread(target=self._run, name="montar-export", daemon=True)
@@ -965,11 +973,13 @@ class MltExport(ExportJob):
             if settings.hardware and not settings.audio_only and settings.format != "gif":
                 encoder = ex.hardware_encoder(settings.codec)
             output = intermediate or f"{target}.part{os.path.splitext(target)[1]}"
+            self._hardware = encoder is not None
             ok = self._encode(output, ex.consumer_properties(settings, encoder))
             if not ok and encoder is not None and not self._stop.is_set():
                 log.warning("export avec %s impossible, repli sur l'encodeur logiciel",
                             encoder)
                 encoder = None
+                self._hardware = False
                 self.done = 0
                 ok = self._encode(output, ex.consumer_properties(settings, None))
             if self._stop.is_set():
@@ -1001,7 +1011,9 @@ class MltExport(ExportJob):
 
     def _encode(self, output: str, props: dict) -> bool:
         """Encode ; un rendu qui n'avance plus est arrêté puis relancé."""
-        for attempt in range(1, self.ATTEMPTS + 1):
+        attempt = 0
+        while not self._stop.is_set():
+            attempt += 1
             try:
                 return self._encode_once(output, props)
             except ExportStalled as exc:
@@ -1010,6 +1022,11 @@ class MltExport(ExportJob):
                 self.done = 0
                 if not exc.stopped:  # MLT ne rend pas la main : inutile d'insister
                     break
+                if attempt >= (self.FALSE_STARTS if exc.at_start else self.ATTEMPTS):
+                    break
+                self._stop.wait(0.2 * attempt)  # laisse souffler la machine
+        if self._stop.is_set():
+            return False
         raise RuntimeError("le rendu s'est bloqué ; relancez l'export ou redémarrez montar")
 
     def _stalled(self, output: str, since: float) -> str:
@@ -1072,10 +1089,18 @@ class MltExport(ExportJob):
                 self._consumer = None
                 if finished and stopped:
                     break  # tout est écrit : seule l'annonce de la fin manquait
-                raise ExportStalled(reason, stopped)
+                raise ExportStalled(reason, stopped, self.done == 0 and "refermé" in reason)
             self._stop.wait(self.POLL)
         else:
             consumer.stop()
+            # MLT se dit arrêté : a-t-il vraiment tout écrit ? Un faux départ laisse un
+            # fichier vide ou illisible, qu'il ne faut pas donner pour bon
+            reached = max(consumer.position(), graph.tractor.frame() - self.first)
+            if reached < self.total - 5 and not self._stop.is_set():
+                self._consumer = None
+                if self._hardware:
+                    return False  # carte graphique refusée : l'encodeur logiciel prend le relais
+                raise ExportStalled(f"arrêt annoncé à l'image {reached}", True, reached <= 0)
         self._consumer = None
         if self._stop.is_set():
             return False

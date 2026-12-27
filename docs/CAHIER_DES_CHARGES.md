@@ -106,7 +106,7 @@ La colonne « Écran » renvoie aux maquettes du §6.
 | F-PRV-05 | Affichage optionnel de la **zone de sécurité** (titres). | P2 | 03 |
 
 ### 3.5 Inspecteur et édition des clips (équivalent Clipchamp)
-L'inspecteur (panneau de droite) affiche le nom, le type et la durée du clip sélectionné, et des onglets **Image / Audio / Vitesse / Couleur** (vidéo) ou **Style / Animation / Position** (texte).
+L'inspecteur (panneau de droite) affiche le nom, le type et la durée du clip sélectionné, et des thèmes repliables **Couleur / Cadre / Son / Vitesse** (vidéo, depuis la 1.19 ; plusieurs peuvent rester ouverts) ou **Style / Animation / Position** (texte).
 
 | ID | Exigence | Prio | Écran |
 |----|----------|------|-------|
@@ -148,6 +148,8 @@ L'inspecteur (panneau de droite) affiche le nom, le type et la durée du clip s�
 | F-AUD-04 | Enregistrement de voix off depuis le micro (panneau Enregistrer / bouton micro de la timeline). | P2 | 02 |
 | F-AUD-05 | Mode **Audio** : normalisation du volume ; atténuation automatique de la musique sous la voix (« ducking »). | P3 | 02 |
 | F-AUD-06 | Réduction de bruit basique. | P3 | — |
+| F-AUD-07 | **Table de mixage** : volume, muet, rôle « voix » et niveau en direct de chaque piste. | P2 | — |
+| F-AUD-08 | **Courbe de volume** dessinée sur un clip sonore (étape Son) : un clic pose un point, glisser le règle, double-clic le retire. | P2 | — |
 
 ### 3.9 Effet Timelapse (fonction par défaut, P1)
 
@@ -396,6 +398,14 @@ Les maquettes de référence sont dans [`docs/maquettes/`](maquettes/) (source :
 | 05 | Export | ![Export](maquettes/05-export.png) | Aperçu et récapitulatif, onglets Fichier / Audio seul, format, résolution, qualité, codec, i/s, accélération matérielle. |
 | 06 | Préférences | ![Préférences](maquettes/06-preferences.png) | Rubriques, apparence (thème, accent), langue, dossier des projets, sauvegarde auto, accélération matérielle, ondes audio, magnétisme, qualité d'aperçu. |
 | 07 | Charte UI | ![Charte](maquettes/07-charte-ui.png) | Palette, typographie, boutons, contrôles, clips de timeline. |
+
+#### Écran de montage depuis la 1.19
+La maquette 02 donne l'esprit ; la disposition a évolué :
+- **étapes** au milieu de l'en-tête : Monter, Habiller, Son, Image, Finir. Chacune ouvre le panneau utile ; aucune ne bloque l'accès aux autres outils ;
+- **aperçu d'abord** : environ les deux tiers de la hauteur (un peu plus de la moitié à l'étape Son) ; un réglage à la souris est gardé ;
+- **volet de gauche** repliable d'un second clic sur son icône ; il se replie seul quand la fenêtre est trop étroite pour lui et les réglages ;
+- **barre d'actions** du clip choisi au milieu de la barre de la timeline ; libellés masqués quand la place manque ;
+- **Finir** : durée, format et vérifications (fichiers manquants, passages noirs, son qui dépasse, pistes muettes) avant l'export.
 
 ### 6.2 Charte graphique — « verts pastel, clair, épuré »
 **Palette** (jetons, thème clair) :

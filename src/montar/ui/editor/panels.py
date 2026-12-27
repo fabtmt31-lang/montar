@@ -80,16 +80,17 @@ class _Panel(QFrame):
         self.setMinimumWidth(SIDE_MIN_WIDTH)
         if not scroll:
             self.body = QVBoxLayout(self)
-            self.body.setContentsMargins(16, 18, 16, 12)
+            self.body.setContentsMargins(14, 14, 14, 12)
             self.body.setSpacing(10)
-            self.body.addWidget(label(title, "h3"))
+            self.title = label(title, "h3")
+            self.body.addWidget(self.title)
             return
         # contenu plus haut que la fenêtre : titre fixe, le reste défile
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 18, 0, 0)
+        outer.setContentsMargins(0, 14, 0, 0)
         outer.setSpacing(10)
-        head = label(title, "h3")
-        head.setContentsMargins(16, 0, 16, 0)
+        head = self.title = label(title, "h3")
+        head.setContentsMargins(14, 0, 14, 0)
         outer.addWidget(head)
         area = QScrollArea()
         area.setWidgetResizable(True)
@@ -98,7 +99,7 @@ class _Panel(QFrame):
         inner = QWidget()
         area.setWidget(inner)
         self.body = QVBoxLayout(inner)
-        self.body.setContentsMargins(16, 0, 16, 12)
+        self.body.setContentsMargins(14, 0, 14, 12)
         self.body.setSpacing(10)
 
     def hint(self, text: str) -> QLabel:
