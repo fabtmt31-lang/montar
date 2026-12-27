@@ -2,11 +2,12 @@
 """Fenêtre principale : accueil ↔ montage."""
 from __future__ import annotations
 
+import hashlib
 import logging
 import time
 from pathlib import Path
 
-from PyQt6.QtCore import QProcess, QSize, QTimer
+from PyQt6.QtCore import QProcess, QSize, Qt, QTimer
 from PyQt6.QtWidgets import (
     QApplication,
     QDialog,
@@ -21,7 +22,12 @@ from montar.core import updates
 from montar.core.brand import BrandKit
 from montar.core.library import library
 from montar.core.notifications import Notifications
-from montar.core.project import Project, ProjectError, unique_project_folder
+from montar.core.project import (
+    PROJECT_SUFFIX,
+    Project,
+    ProjectError,
+    unique_project_folder,
+)
 from montar.core.project_files import Session
 from montar.core.project_files import duplicate as duplicate_project
 from montar.core.recent import RecentProjects
@@ -109,6 +115,7 @@ class MainWindow(QMainWindow):
             page.projects.set_thumbnail_provider(self._thumbnail_for)
             page.projects.duplicateRequested.connect(self.duplicate)
             page.projects.deleteRequested.connect(self.move_to_trash)
+        self.home.exportRequested.connect(self.export_project)
         self.home.showAllRequested.connect(lambda: self.shell.show_page("projects"))
         self.preferences.themeChanged.connect(theme().apply)
         self.preferences.accentChanged.connect(self._accent_changed)
@@ -174,6 +181,9 @@ class MainWindow(QMainWindow):
 
     def refresh_recent(self) -> None:
         entries = self.recent.entries()
+        if entries:  # la carte « Reprendre » montre l'image où l'on s'était arrêté
+            still = self._still_path(entries[0].path)
+            entries[0].still = str(still) if still.exists() else ""
         self.home.set_entries(entries)
         self.projects.set_entries(entries)
 
@@ -249,8 +259,16 @@ class MainWindow(QMainWindow):
         return self._show_editor(project)
 
     def import_into_new_project(self) -> None:
+        """« Ouvrir un fichier » : un projet montar, ou des médias pour un nouveau projet."""
+        medias = media_file_filter().split(";;")
+        every = medias[0][:-1] + f" *{PROJECT_SUFFIX})"
         files, _f = QFileDialog.getOpenFileNames(
-            self, _("Importer des fichiers"), str(Path.home()), media_file_filter())
+            self, _("Ouvrir un fichier"), str(Path.home()),
+            ";;".join([every, _("Projets montar") + f" (*{PROJECT_SUFFIX})", *medias]))
+        projects = [f for f in files if f.endswith(PROJECT_SUFFIX)]
+        if projects:
+            self.open_project(Path(projects[0]))
+            return
         if not files:
             return
         editor = self.new_project()
@@ -268,6 +286,34 @@ class MainWindow(QMainWindow):
         project = self._move_into_own_folder(project)
         self.recent.add(project.path)
         return self._show_editor(project)
+
+    def export_project(self, path: Path) -> None:
+        """Accueil : ouvre le projet puis la fenêtre d'export."""
+        editor = self.open_project(path)
+        if editor is not None:
+            QTimer.singleShot(500, lambda: self.editor is editor and editor.open_export())
+
+    def _still_path(self, path: Path) -> Path:
+        key = hashlib.sha1(str(path.resolve()).encode()).hexdigest()  # noqa: S324
+        return self.cache / "reprise" / f"{key}.jpg"
+
+    def _remember_position(self, editor: EditorPage) -> None:
+        """Position et image où l'on s'arrête, pour « Reprendre » sur l'accueil."""
+        path = editor.project.path
+        if path is None or not path.exists():
+            return
+        try:
+            self.recent.set_position(path, editor.timeline.view.playhead)
+            still = self._still_path(path)
+            image = editor.preview.canvas.image
+            if image is None or image.isNull() or not editor.project.clips:
+                still.unlink(missing_ok=True)
+                return
+            still.parent.mkdir(parents=True, exist_ok=True)
+            image.scaledToWidth(min(960, image.width()),
+                                Qt.TransformationMode.SmoothTransformation).save(str(still))
+        except OSError as exc:
+            log.warning("position non enregistrée : %s", exc)
 
     def _move_into_own_folder(self, project: Project) -> Project:
         """Projets enregistrés directement dans le dossier des projets (avant la 0.5) :
@@ -312,6 +358,12 @@ class MainWindow(QMainWindow):
         self.stack.addWidget(editor)
         self.stack.setCurrentWidget(editor)
         self.setWindowTitle(f"{project.name} — montar")
+        if project.path is not None:  # là où l'on s'était arrêté
+            frame = min(self.recent.position(project.path),
+                        max(0, editor.controller.timeline.length() - 1))
+            if frame > 0:
+                editor.player.seek(frame)
+                editor.timeline.set_playhead(frame, follow=True)
         editor.tourFinished.connect(self._tour_done)
         if not self.settings.tour_done:  # première ouverture de l'écran de montage
             QTimer.singleShot(500, lambda: self.editor is editor and editor.start_tour())
@@ -435,6 +487,7 @@ class MainWindow(QMainWindow):
             if not self.editor.confirm_close():
                 return False
             self.session.close()
+            self._remember_position(self.editor)
             self.editor.close_project()
             self.stack.removeWidget(self.editor)
             self.editor.deleteLater()

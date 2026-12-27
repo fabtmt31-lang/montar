@@ -87,9 +87,9 @@ class ThemeManager(QObject):
             app.setStyleSheet(build_stylesheet(self.palette))
         self.changed.emit()
 
-    def icon(self, name: str, color: str | None = None) -> QIcon:
+    def icon(self, name: str, color: str | None = None, gap: float = 0.0) -> QIcon:
         p = self.palette
-        return icons.icon(name, color or p.ink, p.text_muted)
+        return icons.icon(name, color or p.ink, p.text_muted, gap)
 
 
 def _lighten(color: str, amount: float) -> str:

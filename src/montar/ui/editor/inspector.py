@@ -180,7 +180,8 @@ class Inspector(QFrame):
     def _slider(self, layout, title: str, minimum: float, maximum: float, key: str,
                 getter: Callable[[Clip], float], setter: Callable[[Clip, float], None],
                 fmt=_pct, **kwargs) -> SliderRow:
-        row = SliderRow(title, minimum, maximum, fmt, **kwargs)
+        row = SliderRow(title, minimum, maximum, fmt, default=getter(Clip("", "", 0, 1)),
+                        **kwargs)
         row.moved.connect(lambda v: self._edit(title, key, lambda c: setter(c, v)))
         row.getter = getter  # type: ignore[attr-defined]
         layout.addWidget(row)
@@ -315,7 +316,7 @@ class Inspector(QFrame):
             presets.addWidget(b, i // 3, i % 3)
         sl.addLayout(presets)
         self.speed_row = SliderRow(_("Vitesse"), 0.1, 16, lambda v: f"×{v:.2f}",
-                                   to_slider=math.log, from_slider=math.exp)
+                                   to_slider=math.log, from_slider=math.exp, default=1.0)
         self.speed_row.moved.connect(lambda v: self._set_speed(v, merge=True))
         sl.addWidget(self.speed_row)
         self.duration_label = label("", "small")
@@ -606,11 +607,11 @@ class Inspector(QFrame):
         self.text_color = ColorSwatches(TEXT_COLORS)
         self.text_color.picked.connect(lambda c: self._edit_text(_("Couleur"), "color", color=c))
         sl.addWidget(self.text_color)
-        self.spacing = SliderRow(_("Interlettrage"), 0, 40, lambda v: f"{v:.0f}")
+        self.spacing = SliderRow(_("Interlettrage"), 0, 40, lambda v: f"{v:.0f}", default=0)
         self.spacing.moved.connect(lambda v: self._edit_text(_("Interlettrage"), "spacing",
                                                              letter_spacing=v))
         sl.addWidget(self.spacing)
-        self.outline = SliderRow(_("Contour"), 0, 12, lambda v: f"{v:.0f}")
+        self.outline = SliderRow(_("Contour"), 0, 12, lambda v: f"{v:.0f}", default=0)
         self.outline.moved.connect(lambda v: self._edit_text(_("Contour"), "outline",
                                                              outline_width=v))
         sl.addWidget(self.outline)
@@ -629,7 +630,7 @@ class Inspector(QFrame):
         self.pill = QCheckBox(_("Bords arrondis"))
         self.pill.toggled.connect(lambda on: self._edit_text(_("Bandeau"), "pill", pill=on))
         sl.addWidget(self.pill)
-        self.background_opacity = SliderRow(_("Opacité du bandeau"), 0, 100, _pct)
+        self.background_opacity = SliderRow(_("Opacité du bandeau"), 0, 100, _pct, default=100)
         self.background_opacity.moved.connect(lambda v: self._edit_text(
             _("Opacité du bandeau"), "background-opacity", background_opacity=v / 100))
         sl.addWidget(self.background_opacity)
@@ -638,11 +639,13 @@ class Inspector(QFrame):
         ll = QVBoxLayout(self.lines_box)
         ll.setContentsMargins(0, 0, 0, 0)
         self.line_height = SliderRow(_("Interligne"), 0.6, 2.5,
-                                     lambda v: f"{v:.2f}".rstrip("0").rstrip(".") + " ×")
+                                     lambda v: f"{v:.2f}".rstrip("0").rstrip(".") + " ×",
+                                     default=1.0)
         self.line_height.moved.connect(lambda v: self._edit_text(
             _("Interligne"), "line-height", line_height=round(v, 2)))
         ll.addWidget(self.line_height)
-        self.sub_scale = SliderRow(_("Taille des lignes suivantes"), 30, 200, _pct)
+        self.sub_scale = SliderRow(_("Taille des lignes suivantes"), 30, 200, _pct,
+                                   default=100)
         self.sub_scale.moved.connect(lambda v: self._edit_text(
             _("Taille des lignes suivantes"), "sub-scale", sub_scale=round(v / 100, 2)))
         ll.addWidget(self.sub_scale)
@@ -673,14 +676,16 @@ class Inspector(QFrame):
             self._anims[key] = seg
             al.addWidget(seg)
             field = f"{key}_duration"
-            duration = SliderRow(duration_title, 0.1, 3.0, lambda v: f"{v:.1f} s")
+            duration = SliderRow(duration_title, 0.1, 3.0, lambda v: f"{v:.1f} s",
+                                 default=0.5)
             duration.moved.connect(lambda v, f=field, t=duration_title: self._edit_text(
                 t, f, **{f: round(v, 2)}))
             self._anim_durations[key] = duration
             al.addWidget(duration)
             if key == "animation_in":
                 self.typing_speed = SliderRow(_("Vitesse de frappe"), 4, 60,
-                                              lambda v: _("{n} car./s").format(n=round(v)))
+                                              lambda v: _("{n} car./s").format(n=round(v)),
+                                              default=18)
                 self.typing_speed.moved.connect(lambda v: self._edit_text(
                     _("Vitesse de frappe"), "typing", typing_speed=round(v)))
                 al.addWidget(self.typing_speed)
@@ -691,9 +696,9 @@ class Inspector(QFrame):
         al.addWidget(hint)
 
         position, pl = page()
-        self.text_x = SliderRow(_("Position horizontale"), 0, 100, _pct)
+        self.text_x = SliderRow(_("Position horizontale"), 0, 100, _pct, default=50)
         self.text_x.moved.connect(lambda v: self._edit_text(_("Position"), "tx", x=v / 100))
-        self.text_y = SliderRow(_("Position verticale"), 0, 100, _pct)
+        self.text_y = SliderRow(_("Position verticale"), 0, 100, _pct, default=50)
         self.text_y.moved.connect(lambda v: self._edit_text(_("Position"), "ty", y=v / 100))
         pl.addWidget(self.text_x)
         pl.addWidget(self.text_y)

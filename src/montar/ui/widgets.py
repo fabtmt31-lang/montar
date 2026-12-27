@@ -34,27 +34,48 @@ def set_prop(widget: QWidget, name: str, value: object) -> None:
     widget.style().polish(widget)
 
 
+# couleurs d'icônes indépendantes du thème (carte « Reprendre », toujours sombre)
+FIXED_COLORS = {"hero_ink": "#17261E", "hero_text": "#FFFFFF", "alert": "#B4452F"}
+ICON_GAP = 4  # Qt colle l'icône au texte (4 px) : on en ajoute autant
+
+
 class _IconBinder(QObject):
     """Met à jour l'icône d'un bouton quand le thème change (détruit avec le bouton)."""
 
-    def __init__(self, button: QAbstractButton, name: str, role: str) -> None:
+    def __init__(self, button: QAbstractButton, name: str, role: str, size: int) -> None:
         super().__init__(button)
-        self._button, self._name, self.role = button, name, role
+        self._button, self._name, self.role, self._size = button, name, role, size
         theme().changed.connect(self.refresh)
         self.refresh()
 
     @pyqtSlot()
     def refresh(self) -> None:
-        color = getattr(theme().palette, self.role)
-        self._button.setIcon(theme().icon(self._name, color))
+        color = FIXED_COLORS.get(self.role) or getattr(theme().palette, self.role)
+        # une marge entre l'icône et le texte d'un bouton ordinaire (pas du rail, où le texte
+        # est dessous)
+        gap = ICON_GAP if self._button.text() and isinstance(self._button, QPushButton) else 0
+        self._button.setIconSize(QSize(self._size + gap, self._size))
+        self._button.setIcon(theme().icon(self._name, color, gap / self._size))
 
 
 def set_icon(button: QAbstractButton, name: str, role: str = "ink", size: int = 20) -> None:
     old = button.findChild(_IconBinder)
     if old is not None:
         old.deleteLater()
-    button.setIconSize(QSize(size, size))
-    _IconBinder(button, name, role)
+        old.setParent(None)
+    _IconBinder(button, name, role, size)
+
+
+class Button(QPushButton):
+    """Bouton dont l'icône s'écarte du texte, même quand le libellé change ou disparaît."""
+
+    def setText(self, text: str) -> None:  # noqa: N802 - API Qt
+        had = bool(self.text())
+        super().setText(text)
+        if had != bool(text):
+            binder = self.findChild(_IconBinder)
+            if binder is not None:
+                binder.refresh()
 
 
 def shrink(widget: QWidget) -> QWidget:
@@ -73,6 +94,40 @@ def label(text: str = "", role: str | None = None, parent: QWidget | None = None
     return lbl
 
 
+class ElidedLabel(QLabel):
+    """Texte d'une ligne raccourci par « … » quand la place manque."""
+
+    def __init__(self, text: str = "", role: str | None = None,
+                 mode: Qt.TextElideMode = Qt.TextElideMode.ElideRight) -> None:
+        super().__init__()
+        self._mode, self._full = mode, text
+        if role:
+            self.setProperty("role", role)
+        policy = self.sizePolicy()
+        policy.setHorizontalPolicy(QSizePolicy.Policy.Maximum)
+        self.setSizePolicy(policy)
+
+    def full_text(self) -> str:
+        return self._full
+
+    def setText(self, text: str) -> None:  # noqa: N802 - API Qt
+        self._full = text
+        self.setAccessibleName(text)
+        self.updateGeometry()
+        self.update()
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        metrics = self.fontMetrics()
+        return QSize(metrics.horizontalAdvance(self._full) + 3, metrics.height() + 2)
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        return QSize(16, self.sizeHint().height())
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        super().setText(self.fontMetrics().elidedText(self._full, self._mode, self.width()))
+        super().paintEvent(event)
+
+
 def button(
     text: str = "",
     variant: str | None = None,
@@ -80,7 +135,7 @@ def button(
     icon_role: str | None = None,
     tooltip: str | None = None,
 ) -> QPushButton:
-    btn = QPushButton(text)
+    btn = Button(text)
     btn.setCursor(Qt.CursorShape.PointingHandCursor)
     if variant:
         btn.setProperty("variant", variant)

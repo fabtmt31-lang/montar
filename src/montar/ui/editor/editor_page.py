@@ -284,6 +284,9 @@ class EditorPage(MediaActions, RecordingActions, InsertActions, ExportActions, C
         self.timeline.view.badge_provider = self.modules.badges
         self.timeline.view.applyRequested.connect(self.open_apply)
         self.timeline.view.clipActivated.connect(lambda _id: self.show_inspector(True))
+        self.timeline.view.filesDropped.connect(self.drop_on_timeline)
+        self.timeline.view.empty.importRequested.connect(self.choose_files_for_timeline)
+        self.timeline.view.empty.recordRequested.connect(self.open_recorder)
         self.timeline.voiceOverRequested.connect(self._voice_over_clicked)
         self.timeline.mergeRequested.connect(self.merge_selected)
         self.timeline.maximizeToggled.connect(self.set_timeline_maximized)
@@ -398,6 +401,7 @@ class EditorPage(MediaActions, RecordingActions, InsertActions, ExportActions, C
         self._voice_pending: dict[str, tuple[int, int]] = {}  # fichier → (début, rognage)
         # fichier → (début, sous la vidéo, logo du kit de marque)
         self._overlay_pending: dict[str, tuple[int, bool, bool]] = {}
+        self._timeline_pending: list[str] = []  # fichiers déposés sur la timeline
         self._freeze_pending: dict[str, tuple[str, int]] = {}  # fichier → (clip, image)
         # enregistrement avec webcam : fichier de la webcam → (écran, informations) ; l'écran
         # importé attend sa webcam

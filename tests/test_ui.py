@@ -65,7 +65,8 @@ def test_create_project_and_back_home(window, isolated_home):
     window.show_home()
     assert window.editor is None
     assert [e.name for e in window.recent.entries()] == ["Mon vlog"]
-    assert window.home.projects.grid.count() == 1
+    assert window.projects.projects.grid.count() == 1
+    assert window.home.resume.entry.name == "Mon vlog"
 
 
 def test_theme_switch(window):

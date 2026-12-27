@@ -5,8 +5,8 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Sequence
 
-from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtGui import QColor
+from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
+from PyQt6.QtGui import QColor, QLinearGradient, QPainter, QPen
 from PyQt6.QtWidgets import (
     QColorDialog,
     QFrame,
@@ -20,7 +20,8 @@ from PyQt6.QtWidgets import (
 )
 
 from montar.i18n import _
-from montar.ui.widgets import Segmented, label
+from montar.ui.theme import theme
+from montar.ui.widgets import Segmented, button, label, set_icon
 
 _STEPS = 1000
 _NUMBER = re.compile(r"[-+−]?\d+(?:[.,]\d+)?")
@@ -50,8 +51,56 @@ class ValueField(QLineEdit):
         self.selectAll()
 
 
+class MarkedSlider(QSlider):
+    """Curseur dont la partie colorée part du réglage neutre (0 au milieu pour la
+    luminosité, 100 % pour un volume), marqué d'un trait : on voit d'un coup d'œil ce qui a
+    été modifié, et dans quel sens. `gradient` peint le rail (température : bleu → orange)."""
+
+    HANDLE = 16
+
+    def __init__(self) -> None:
+        super().__init__(Qt.Orientation.Horizontal)
+        self.origin: float | None = None  # 0 à 1 ; None : à gauche, sans repère
+        self.gradient: tuple[str, ...] = ()
+        theme().changed.connect(self.update)
+
+    def _x(self, ratio: float) -> float:
+        return self.HANDLE / 2 + ratio * (self.width() - self.HANDLE)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        p = theme().palette
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        mid = self.height() / 2
+        span = max(1, self.maximum() - self.minimum())
+        x = self._x((self.sliderPosition() - self.minimum()) / span)
+        rail = QRectF(self.HANDLE / 2 - 2, mid - 2, self.width() - self.HANDLE + 4, 4)
+        accent = QColor(p.forest if self.isEnabled() else p.border)
+        if self.gradient:
+            fill = QLinearGradient(rail.topLeft(), rail.topRight())
+            for i, color in enumerate(self.gradient):
+                fill.setColorAt(i / (len(self.gradient) - 1), QColor(color))
+            painter.setBrush(fill)
+            painter.drawRoundedRect(rail, 2, 2)
+        else:
+            painter.setBrush(QColor(p.border))
+            painter.drawRoundedRect(rail, 2, 2)
+            start = self._x(self.origin) if self.origin is not None else rail.left()
+            painter.setBrush(accent)
+            painter.drawRoundedRect(QRectF(min(start, x), mid - 2, abs(x - start), 4), 2, 2)
+        if self.origin is not None and 0.0 < self.origin < 1.0:
+            painter.setBrush(QColor(p.text_muted))
+            painter.drawRoundedRect(QRectF(self._x(self.origin) - 1, mid - 6, 2, 12), 1, 1)
+        painter.setPen(QPen(QColor(p.surface), 2))
+        painter.setBrush(accent)
+        painter.drawEllipse(QPointF(x, mid), 7, 7)
+        painter.end()
+
+
 class SliderRow(QWidget):
-    """Libellé, valeur affichée et curseur ; `moved` émet la valeur réelle (float)."""
+    """Libellé, valeur affichée et curseur ; `moved` émet la valeur réelle (float). Avec
+    `default`, le réglage neutre est marqué sur le curseur et une flèche y ramène."""
 
     moved = pyqtSignal(float)
     pressed = pyqtSignal()  # début et fin d'un glisser du curseur
@@ -60,7 +109,8 @@ class SliderRow(QWidget):
     def __init__(self, title: str, minimum: float, maximum: float,
                  fmt: Callable[[float], str] = lambda v: f"{v:.0f}",
                  to_slider: Callable[[float], float] | None = None,
-                 from_slider: Callable[[float], float] | None = None) -> None:
+                 from_slider: Callable[[float], float] | None = None,
+                 default: float | None = None) -> None:
         super().__init__()
         self._min, self._max, self._fmt = minimum, maximum, fmt
         # transformations facultatives (échelle logarithmique pour la vitesse, par exemple)
@@ -72,17 +122,48 @@ class SliderRow(QWidget):
         head = QHBoxLayout()
         head.addWidget(label(title))
         head.addStretch()
+        self.reset_button = button("", "ghost", tooltip=_("Revenir au réglage neutre"))
+        set_icon(self.reset_button, "rotate-ccw", "text_muted", 14)
+        self.reset_button.setFixedSize(22, 22)
+        self.reset_button.setStyleSheet("padding: 0;")
+        self.reset_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.reset_button.clicked.connect(self.reset)
+        policy = self.reset_button.sizePolicy()
+        policy.setRetainSizeWhenHidden(True)  # la valeur ne bouge pas quand elle apparaît
+        self.reset_button.setSizePolicy(policy)
+        self.reset_button.hide()
+        head.addWidget(self.reset_button)
         self.value_label = ValueField()
         self.value_label.editingFinished.connect(self._typed)
         head.addWidget(self.value_label)
         layout.addLayout(head)
-        self.slider = QSlider(Qt.Orientation.Horizontal)
+        self.slider = MarkedSlider()
         self.slider.setRange(0, _STEPS)
         self.slider.valueChanged.connect(self._changed)
         self.slider.sliderPressed.connect(self.pressed)
         self.slider.sliderReleased.connect(self.released)
         layout.addWidget(self.slider)
         self._value = minimum
+        self.default: float | None = None
+        self.set_default(default)
+
+    def set_default(self, value: float | None) -> None:
+        self.default = value
+        self.slider.origin = None if value is None else self._ratio(value)
+        self.slider.update()
+        self._update_reset()
+
+    def modified(self) -> bool:
+        """La valeur affichée diffère-t-elle du réglage neutre ?"""
+        return self.default is not None and self._fmt(self._value) != self._fmt(self.default)
+
+    def _update_reset(self) -> None:
+        self.reset_button.setVisible(self.modified())
+
+    def reset(self) -> None:
+        if self.default is not None:
+            self.set_value(self.default)
+            self.moved.emit(self._value)
 
     def _ratio(self, value: float) -> float:
         low, high = self._to(self._min), self._to(self._max)
@@ -93,6 +174,7 @@ class SliderRow(QWidget):
         value = self._from(low + (high - low) * position / _STEPS)
         self._value = max(self._min, min(self._max, value))
         self.value_label.setText(self._fmt(self._value))
+        self._update_reset()
         if not self.slider.signalsBlocked():
             self.moved.emit(self._value)
 
@@ -120,6 +202,8 @@ class SliderRow(QWidget):
         self.slider.blockSignals(True)
         self.slider.setValue(round(max(0.0, min(1.0, self._ratio(value))) * _STEPS))
         self.slider.blockSignals(False)
+        self.slider.update()
+        self._update_reset()
         if not self.value_label.hasFocus():  # pas pendant la saisie
             self.value_label.setText(self._fmt(value))
 

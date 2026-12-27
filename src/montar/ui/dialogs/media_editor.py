@@ -295,7 +295,7 @@ class MediaEditorDialog(QDialog):
         self.crop_rows = {}
         for name, title in (("crop_left", _("Gauche")), ("crop_right", _("Droite")),
                             ("crop_top", _("Haut")), ("crop_bottom", _("Bas"))):
-            row = SliderRow(title, 0, 45, lambda v: f"{v:.0f} %")
+            row = SliderRow(title, 0, 45, lambda v: f"{v:.0f} %", default=0)
             row.moved.connect(lambda v, n=name: self._set(n, v / 100))
             self.crop_rows[name] = row
             layout.addWidget(row)
@@ -321,7 +321,7 @@ class MediaEditorDialog(QDialog):
         layout.addWidget(section(_("Réglages")))
         self.color_rows = {}
         for name, title in _COLORS:
-            row = SliderRow(_(title), -100, 100, _signed)
+            row = SliderRow(_(title), -100, 100, _signed, default=0)
             row.set_value(0)
             row.moved.connect(lambda v, n=name: self._set_color(n, v / 100))
             self.color_rows[name] = row
@@ -344,12 +344,12 @@ class MediaEditorDialog(QDialog):
         w, layout = page()
         layout.addWidget(section(_("Vitesse")))
         self.speed = SliderRow(_("Vitesse"), 0.1, 16, lambda v: f"×{v:.2g}",
-                               to_slider=math.log, from_slider=math.exp)
+                               to_slider=math.log, from_slider=math.exp, default=1.0)
         self.speed.set_value(1.0)
         self.speed.moved.connect(lambda v: self._set("speed", round(v, 3)))
         layout.addWidget(self.speed)
         layout.addWidget(section(_("Son")))
-        self.volume = SliderRow(_("Volume"), 0, 200, lambda v: f"{v:.0f} %")
+        self.volume = SliderRow(_("Volume"), 0, 200, lambda v: f"{v:.0f} %", default=100)
         self.volume.set_value(100)
         self.volume.moved.connect(lambda v: self._set("volume", v / 100))
         layout.addWidget(self.volume)

@@ -66,6 +66,13 @@ QPushButton[variant="round"] {{ background: {forest}; border: none; border-radiu
                                 min-width: 46px; max-width: 46px; min-height: 46px;
                                 max-height: 46px; padding: 0; }}
 QPushButton[variant="round"]:hover {{ background: {forest_hover}; }}
+QPushButton[variant="hero"] {{ background: #FFFFFF; border-color: #FFFFFF; color: #17261E;
+                               padding: 8px 20px; border-radius: 12px; }}
+QPushButton[variant="hero"]:hover {{ background: #DCEDE2; border-color: #DCEDE2; }}
+QPushButton[variant="hero-outline"] {{ background: transparent; border-color: #5E7468;
+                                       color: #FFFFFF; padding: 8px 18px;
+                                       border-radius: 12px; }}
+QPushButton[variant="hero-outline"]:hover {{ background: rgba(255, 255, 255, 0.12); }}
 QPushButton[variant="chip"] {{ border-radius: 16px; padding: 5px 14px; font-weight: 500; }}
 QPushButton::menu-indicator {{ image: none; width: 0; }}
 QPushButton[variant="chip"][compact="true"] {{ padding: 4px 10px; font-size: 13px;
@@ -194,6 +201,8 @@ QPushButton[variant="choice"]:checked {{ background: {forest}; border-color: {fo
 #EmptyState {{ background: {surface}; border: 1.5px dashed {border};
                border-radius: {r_card}px; }}
 QSplitter::handle {{ background: {border}; }}
+QSplitter::handle:horizontal {{ background: {surface}; border-right: 1px solid {border}; }}
+QSplitter::handle:horizontal:hover {{ background: {mist}; }}
 #Separator {{ background: {border}; }}
 #InspectorDrawer {{ background: {surface}; border-left: 2px solid {forest}; }}
 QMenu {{ background: {surface}; border: 1px solid {border}; padding: 4px; }}

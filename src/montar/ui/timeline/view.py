@@ -27,7 +27,16 @@ from PyQt6.QtGui import (
     QPolygonF,
     QWheelEvent,
 )
-from PyQt6.QtWidgets import QAbstractScrollArea, QApplication, QInputDialog, QMenu, QToolTip
+from PyQt6.QtWidgets import (
+    QAbstractScrollArea,
+    QApplication,
+    QHBoxLayout,
+    QInputDialog,
+    QMenu,
+    QToolTip,
+    QVBoxLayout,
+    QWidget,
+)
 
 from montar.core import keyframes
 from montar.core.project import Clip, Marker, MediaItem, Track
@@ -41,6 +50,7 @@ from montar.ui.theme import theme
 from montar.ui.theme.icons import pixmap as icon_pixmap
 from montar.ui.theme.manager import ui_font
 from montar.ui.theme.tokens import FONT_MONO
+from montar.ui.widgets import button, label
 
 HEADER_W = 176
 RULER_H = 30
@@ -85,12 +95,66 @@ def set_icon_action(action, name: str) -> None:
     action.setIcon(theme().icon(name, theme().palette.forest))
 
 
+class EmptyTimeline(QWidget):
+    """Timeline vide : ce qu'on peut y déposer, et les deux façons de commencer."""
+
+    importRequested = pyqtSignal()
+    recordRequested = pyqtSignal()
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 0, 12, 0)
+        layout.setSpacing(4)
+        layout.addStretch()
+        self.title = label("", "h3")
+        self.hint = label("", "small")
+        for text in (self.title, self.hint):
+            text.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            text.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            layout.addWidget(text)
+        layout.addSpacing(8)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        row.addStretch()
+        self.import_button = button(_("Importer des fichiers"), "tonal", "folder-open")
+        self.import_button.clicked.connect(self.importRequested)
+        self.record_button = button(_("Filmer l'écran"), "secondary", "circle-dot")
+        self.record_button.clicked.connect(self.recordRequested)
+        row.addWidget(self.import_button)
+        row.addWidget(self.record_button)
+        row.addStretch()
+        layout.addLayout(row)
+        layout.addStretch()
+
+    def set_has_media(self, on: bool) -> None:
+        if on:
+            self.title.setText(_("Glissez vos médias ici"))
+            self.hint.setText(_("ou double-cliquez sur un média du panneau de gauche"))
+        else:
+            self.title.setText(_("Déposez vos vidéos ici"))
+            self.hint.setText(_("vidéos, photos et sons, depuis votre explorateur de fichiers"))
+        self.import_button.setVisible(not on)
+        self.record_button.setVisible(not on)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        """Cadre pointillé autour de la zone de dépôt."""
+        p = theme().palette
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(QColor(p.sage), 1.5, Qt.PenStyle.DashLine))
+        painter.setBrush(QColor(p.field))
+        painter.drawRoundedRect(QRectF(self.rect()).adjusted(12, 10, -12, -10), 12, 12)
+        painter.end()
+
+
 class TimelineView(QAbstractScrollArea):
     seekRequested = pyqtSignal(int)
     zoomChanged = pyqtSignal(float)
     rangeChanged = pyqtSignal()
     applyRequested = pyqtSignal(str)  # clip : « Appliquer un effet ou un module… »
     clipActivated = pyqtSignal(str)  # double-clic sur un clip : ouvrir ses réglages
+    filesDropped = pyqtSignal(list)  # fichiers déposés depuis l'explorateur (chemins)
 
     def __init__(self, controller: EditorController,
                  thumbnail_for: Callable[[str], str | None],
@@ -126,6 +190,7 @@ class TimelineView(QAbstractScrollArea):
         self.setFrameShape(QAbstractScrollArea.Shape.NoFrame)
         self.horizontalScrollBar().setSingleStep(20)
         self.verticalScrollBar().setSingleStep(20)
+        self.empty = EmptyTimeline(self.viewport())
         controller.changed.connect(self.refresh)
         controller.selectionChanged.connect(lambda _id: self.viewport().update())
         theme().changed.connect(self.viewport().update)
@@ -190,7 +255,18 @@ class TimelineView(QAbstractScrollArea):
 
     def refresh(self) -> None:
         self._update_scrollbars()
+        self._place_empty()
         self.viewport().update()
+
+    def _place_empty(self) -> None:
+        """Invitation au milieu des pistes tant que rien n'est monté."""
+        project = self.controller.project
+        shown = not project.clips and self._drop is None
+        self.empty.setVisible(shown)
+        if shown:
+            self.empty.set_has_media(bool(project.visible_media()))
+            self.empty.setGeometry(HEADER_W, RULER_H, max(0, self.viewport().width() - HEADER_W),
+                                   max(0, self.viewport().height() - RULER_H))
 
     def _update_scrollbars(self) -> None:
         h = self.horizontalScrollBar()
@@ -210,6 +286,7 @@ class TimelineView(QAbstractScrollArea):
             if self.controller.project.clips:
                 self.zoom_to_fit()
         self._update_scrollbars()
+        self._place_empty()
 
     def scrollContentsBy(self, dx: int, dy: int) -> None:  # noqa: N802
         self.viewport().update()
@@ -343,14 +420,6 @@ class TimelineView(QAbstractScrollArea):
             painter.setPen(QPen(QColor(p.forest), 1, Qt.PenStyle.DashLine))
             painter.setBrush(fill)
             painter.drawRect(band)
-        if not self.controller.project.clips and self._drop is None:
-            f = ui_font()
-            f.setPixelSize(13)
-            painter.setFont(f)
-            painter.setPen(QColor(p.text_muted))
-            painter.drawText(QRect(HEADER_W, RULER_H, w - HEADER_W, h - RULER_H),
-                             Qt.AlignmentFlag.AlignCenter,
-                             _("Glissez ici un média du panneau « Médias du projet »"))
         if self._junction is not None:
             self._paint_junction(painter, self._junction)
         if self._drop is not None:
@@ -1558,7 +1627,7 @@ class TimelineView(QAbstractScrollArea):
         from montar.ui.editor.controls import SliderRow
 
         action = QWidgetAction(menu)
-        row = SliderRow(_("Volume de la piste"), 0, 200, lambda v: f"{v:.0f} %")
+        row = SliderRow(_("Volume de la piste"), 0, 200, lambda v: f"{v:.0f} %", default=100)
         row.setContentsMargins(12, 4, 12, 4)
         row.setMinimumWidth(220)
         row.set_value(track.volume * 100)
@@ -1609,6 +1678,11 @@ class TimelineView(QAbstractScrollArea):
 
     # --- dépôt de transitions sur une jonction --------------------------------------------
 
+    @staticmethod
+    def _dragged_files(event) -> list[str]:
+        """Fichiers glissés depuis l'explorateur du système."""
+        return [u.toLocalFile() for u in event.mimeData().urls() if u.isLocalFile()]
+
     def junction_at(self, pos: QPoint) -> tuple[Clip, Clip] | None:
         """Paire de clips collés dont la jonction est la plus proche du pointeur (≤ 40 px)."""
         row = self.row_at(pos.y())
@@ -1647,7 +1721,8 @@ class TimelineView(QAbstractScrollArea):
                            icon_pixmap("blend", p.forest, 16))
 
     def dragEnterEvent(self, event) -> None:  # noqa: N802
-        if self._dragged_medias(event) or self._dragged_transition(event):
+        if self._dragged_medias(event) or self._dragged_transition(event) \
+                or self._dragged_files(event):
             event.acceptProposedAction()
 
     def dragMoveEvent(self, event) -> None:  # noqa: N802
@@ -1661,16 +1736,20 @@ class TimelineView(QAbstractScrollArea):
             return
         medias = self._dragged_medias(event)
         if not medias:
+            if self._dragged_files(event):
+                event.acceptProposedAction()
             return
         track_id, start, duration, insert = self._drop_target(event.position().toPoint(),
                                                               medias)
         self._drop = (track_id, start, duration, medias[0].kind, insert)
+        self._place_empty()
         self.viewport().update()
         event.acceptProposedAction()
 
     def dragLeaveEvent(self, event) -> None:  # noqa: N802
         self._drop = None
         self._junction = None
+        self._place_empty()
         self.viewport().update()
 
     def dropEvent(self, event) -> None:  # noqa: N802
@@ -1686,6 +1765,10 @@ class TimelineView(QAbstractScrollArea):
         medias = self._dragged_medias(event)
         self._drop = None
         if not medias:
+            files = self._dragged_files(event)
+            if files:
+                event.acceptProposedAction()
+                self.filesDropped.emit(files)
             return
         track_id, start, _duration, insert = self._drop_target(event.position().toPoint(),
                                                                medias)

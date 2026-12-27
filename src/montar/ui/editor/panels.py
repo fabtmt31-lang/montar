@@ -308,7 +308,7 @@ class EffectsPanel(_Panel):
         self._rows: dict[str, SliderRow] = {}
         for key, title in (("blur", _("Flou")), ("sharpen", _("Netteté")),
                            ("vignette", _("Vignettage"))):
-            row = SliderRow(title, 0, 100, lambda v: f"{v:.0f} %")
+            row = SliderRow(title, 0, 100, lambda v: f"{v:.0f} %", default=0)
             row.moved.connect(lambda v, k=key, t=title: self._set(k, t, v))
             self.body.addWidget(row)
             self._rows[key] = row

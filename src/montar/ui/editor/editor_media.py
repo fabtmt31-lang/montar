@@ -318,6 +318,22 @@ class MediaActions:
         if paths:
             self.import_files(paths)
 
+    def choose_files_for_timeline(self) -> None:
+        """Timeline vide : les fichiers choisis sont importés puis posés à la suite."""
+        files, _f = QFileDialog.getOpenFileNames(
+            self, _("Importer des fichiers"), str(Path.home()), media_file_filter())
+        if files:
+            self.drop_on_timeline(files)
+
+    def drop_on_timeline(self, paths: list[str]) -> None:
+        """Fichiers déposés sur la timeline : importés, puis posés à la suite."""
+        known = [m for p in paths for m in self.project.media if m.path == p]
+        self._timeline_pending += [p for p in paths if is_supported(p)
+                                   and not self.project.has_media_path(p)]
+        if known:
+            self.add_many_to_timeline(known)
+        self.import_files(paths)
+
     def import_files(self, paths: list[str]) -> None:
         todo = [p for p in paths if is_supported(p) and not self.project.has_media_path(p)]
         skipped = [Path(p).name for p in paths if not is_supported(p)]
@@ -370,6 +386,10 @@ class MediaActions:
                 self._add_voice_over(item, thumb, *self._voice_pending.pop(queued))
             elif not self.project.has_media_path(item.path):
                 self._add_media(item, thumb)
+                if queued in self._timeline_pending:
+                    self.add_to_timeline(item)
+            if queued in self._timeline_pending:
+                self._timeline_pending.remove(queued)
         if errors:
             QMessageBox.warning(self, _("Import impossible"), "\n".join(errors))
 

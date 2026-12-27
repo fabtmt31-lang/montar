@@ -2,7 +2,7 @@
 """Grille / liste de vignettes (projets récents, médias du projet)."""
 from __future__ import annotations
 
-from PyQt6.QtCore import QModelIndex, QRect, QRectF, QSize, Qt
+from PyQt6.QtCore import QModelIndex, QPoint, QRect, QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen, QPixmap
 from PyQt6.QtWidgets import (
     QListView,
@@ -122,8 +122,14 @@ class ThumbDelegate(QStyledItemDelegate):
         painter.setFont(f)
         painter.setPen(QColor(p.ink))
         fm = QFontMetrics(f)
+        room = text_rect.width() - 4
+        if self._view.dots:
+            dots = self._view.dots_rect(option.rect)
+            room = dots.left() - text_rect.left() - 4
+            painter.drawPixmap(dots.center().x() - 8, dots.center().y() - 8,
+                               icon_pixmap("ellipsis", p.ink if hovered else p.text_muted, 18))
         title = fm.elidedText(index.data(Qt.ItemDataRole.DisplayRole) or "",
-                              Qt.TextElideMode.ElideMiddle, text_rect.width() - 4)
+                              Qt.TextElideMode.ElideMiddle, room)
         if grid:
             painter.drawText(text_rect.adjusted(0, 0, 0, -(18 if subtitle else 0)),
                              Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop, title)
@@ -151,9 +157,12 @@ class ThumbDelegate(QStyledItemDelegate):
 class ThumbGrid(QListWidget):
     """QListWidget en mode vignettes dont la largeur des cases s'adapte à la place disponible."""
 
+    menuRequested = pyqtSignal(QPoint)  # « … » cliqué (position dans la vue)
+
     def __init__(self, min_width: int = 220, aspect: float = 16 / 10.5, title_px: int = 15,
-                 radius: float = 16, with_subtitle: bool = True) -> None:
+                 radius: float = 16, with_subtitle: bool = True, dots: bool = False) -> None:
         super().__init__()
+        self.dots = dots  # « … » au bout du titre : ouvre le menu de la vignette
         self.min_width, self.aspect, self.title_px = min_width, aspect, title_px
         self.radius, self.with_subtitle = radius, with_subtitle
         self.setItemDelegate(ThumbDelegate(self))
@@ -166,6 +175,32 @@ class ThumbGrid(QListWidget):
         self.setVerticalScrollMode(QListView.ScrollMode.ScrollPerPixel)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         theme().changed.connect(self.viewport().update)
+
+    def dots_rect(self, cell: QRect) -> QRect:
+        """Zone de « … » dans la case `cell`."""
+        rect = cell.adjusted(4, 4, -4, -4)
+        if self.viewMode() == QListView.ViewMode.ListMode:
+            return QRect(rect.right() - 36, rect.center().y() - 14, 32, 28)
+        text = 22 + (18 if self.with_subtitle else 0)
+        return QRect(rect.right() - 32, rect.bottom() - text - 3, 32, 28)
+
+    def _on_dots(self, event) -> bool:
+        if not self.dots or event.button() != Qt.MouseButton.LeftButton:
+            return False
+        pos = event.position().toPoint()
+        index = self.indexAt(pos)
+        return index.isValid() and self.dots_rect(self.visualRect(index)).contains(pos)
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        if self._on_dots(event):
+            return  # ni ouverture du projet, ni sélection
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        if self._on_dots(event):
+            self.menuRequested.emit(event.position().toPoint())
+            return
+        super().mouseReleaseEvent(event)
 
     def set_list_mode(self, as_list: bool) -> None:
         self.setViewMode(QListView.ViewMode.ListMode if as_list

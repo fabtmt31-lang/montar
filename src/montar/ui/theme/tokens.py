@@ -52,28 +52,28 @@ LIGHT = Palette(
     surface="#FFFFFF",
     field="#F4F8F5",
     border="#D8E4DC",
-    preview_bg="#E4EEE8",
+    preview_bg="#E3E6E4",  # gris neutre : ne teinte pas la perception des couleurs
     shadow="#1A17261E",
 )
 
 DARK = Palette(
     dark=True,
-    ink="#E5EFE9",
-    text_muted="#9DB1A6",
-    forest="#4FA67A",
+    ink="#ECEFED",
+    text_muted="#A3ADA7",
+    forest="#5CB88A",
     on_forest="#0E1A14",
     sage="#5E8F74",
-    mint="#2F5A45",
-    water="#2D5652",
-    pistachio="#4A5C30",
-    voiceover="#4A5040",
-    mist="#23382D",
-    background="#111B16",
-    sidebar="#15211B",
-    surface="#1A2720",
-    field="#14201A",
-    border="#2A3B32",
-    preview_bg="#0C1410",
+    mint="#2C6149",
+    water="#24575F",
+    pistachio="#59662B",
+    voiceover="#6B5530",
+    mist="#26352D",
+    background="#161918",  # gris presque neutres : la couleur reste aux images
+    sidebar="#1B1F1D",
+    surface="#202422",
+    field="#191D1B",
+    border="#323835",
+    preview_bg="#0E100F",
     shadow="#66000000",
 )
 

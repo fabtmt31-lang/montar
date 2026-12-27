@@ -172,7 +172,7 @@ class AudioPanel(_Panel):
             hl.setContentsMargins(0, 0, 0, 0)
             hl.setSpacing(6)
             row = SliderRow(f"{labels.get(t.id, '')} · {_(t.name)}", 0, 200,
-                            lambda v: f"{v:.0f} %")
+                            lambda v: f"{v:.0f} %", default=100)
             row.moved.connect(lambda v, tid=t.id: self._set_volume(tid, v))
             mute = button("", "ghost", "volume-2", tooltip=_("Couper ou remettre le son de la "
                                                              "piste"))
