@@ -68,6 +68,10 @@ def parse_probe(path: Path, data: dict) -> MediaItem:
 
     try:
         duration = float(fmt.get("duration") or (video or audio or {}).get("duration") or 0)
+        if "matroska" in str(fmt.get("format_name", "")):
+            # Matroska compte le blanc avant la première image (webcam plus lente à s'ouvrir
+            # que l'écran) : le clip finissait sur des images fixes
+            duration = max(0.0, duration - max(0.0, float(fmt.get("start_time") or 0)))
     except ValueError:
         duration = 0.0
 

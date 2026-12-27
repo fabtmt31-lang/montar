@@ -25,6 +25,20 @@ def test_probe_image_and_audio(media_dir):
     assert snd.kind == "audio" and snd.duration == pytest.approx(3, abs=0.1)
 
 
+@needs_ffmpeg
+@pytest.mark.parametrize("name", ["tard.mkv", "tard.mp4"])
+def test_probe_ignores_the_gap_before_the_first_image(tmp_path, name):
+    """Webcam ouverte après le début de l'enregistrement : seules ses images comptent."""
+    import shutil
+    import subprocess
+
+    target = tmp_path / name
+    subprocess.run([shutil.which("ffmpeg"), "-v", "error", "-f", "lavfi", "-i",
+                    "testsrc=s=64x36:r=25:d=2", "-output_ts_offset", "1", str(target)],
+                   check=True)
+    assert probe(target).duration == pytest.approx(2.0, abs=0.05)
+
+
 def test_probe_rejects_non_media(tmp_path):
     f = tmp_path / "notes.mp4"
     f.write_text("ceci n'est pas une vidéo")
