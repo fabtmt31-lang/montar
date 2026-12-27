@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import pytest
 
-from montar.media.probe import ProbeError, is_supported, probe
+from montar.media.probe import ProbeError, is_supported, parse_probe, probe
 from montar.media.thumbnails import make_thumbnail, thumbnail_path
 
 from .conftest import needs_ffmpeg
@@ -37,6 +37,19 @@ def test_probe_ignores_the_gap_before_the_first_image(tmp_path, name):
                     "testsrc=s=64x36:r=25:d=2", "-output_ts_offset", "1", str(target)],
                    check=True)
     assert probe(target).duration == pytest.approx(2.0, abs=0.05)
+
+
+@pytest.mark.parametrize("counted,start,expected", [
+    ("3.0", "1.0", 2.0),  # ancien ffmpeg : blanc compté
+    ("2.0", "1.0", 2.0),  # ffmpeg récent
+    ("2.0", "0.0", 2.0),
+])
+def test_mp4_duration_whatever_the_ffmpeg(tmp_path, counted, start, expected):
+    data = {"format": {"format_name": "mov,mp4,m4a,3gp,3g2,mj2", "start_time": start,
+                       "duration": counted},
+            "streams": [{"codec_type": "video", "codec_name": "h264", "width": 64,
+                         "height": 36, "nb_frames": "50", "avg_frame_rate": "25/1"}]}
+    assert parse_probe(tmp_path / "a.mp4", data).duration == expected
 
 
 def test_probe_rejects_non_media(tmp_path):

@@ -54,6 +54,25 @@ def probe(path: str | Path) -> MediaItem:
     return parse_probe(path, json.loads(result.stdout or "{}"))
 
 
+def _without_gap(duration: float, fmt: dict, video: dict | None) -> float:
+    """Durée sans le blanc avant la première image (webcam plus lente à s'ouvrir que
+    l'écran) : comptée, elle ferait finir le clip sur des images fixes. Matroska compte
+    toujours ce blanc, MP4 seulement avec un ancien ffmpeg (Debian 12) : le nombre
+    d'images dit alors laquelle des deux durées est la bonne."""
+    gap = float(fmt.get("start_time") or 0)
+    if not 0 < gap < duration:
+        return duration
+    if "matroska" in str(fmt.get("format_name", "")):
+        return duration - gap
+    frames, fps = int((video or {}).get("nb_frames") or 0), \
+        _fps((video or {}).get("avg_frame_rate"))
+    if frames and fps:
+        real = frames / fps
+        if abs(duration - gap - real) < abs(duration - real):
+            return duration - gap
+    return duration
+
+
 def parse_probe(path: Path, data: dict) -> MediaItem:
     streams = data.get("streams", [])
     fmt = data.get("format", {})
@@ -68,10 +87,7 @@ def parse_probe(path: Path, data: dict) -> MediaItem:
 
     try:
         duration = float(fmt.get("duration") or (video or audio or {}).get("duration") or 0)
-        if "matroska" in str(fmt.get("format_name", "")):
-            # Matroska compte le blanc avant la première image (webcam plus lente à s'ouvrir
-            # que l'écran) : le clip finissait sur des images fixes
-            duration = max(0.0, duration - max(0.0, float(fmt.get("start_time") or 0)))
+        duration = _without_gap(duration, fmt, video)
     except ValueError:
         duration = 0.0
 
